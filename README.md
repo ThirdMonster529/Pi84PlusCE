@@ -1,4 +1,4 @@
-# Pi84 — v0.2.0 OTA hardware-test release
+# Pi84 — v0.2.1 OTA hardware-test release
 
 A native messaging-style TI-84 Plus CE application and a headless Raspberry Pi Zero W backend. This is a fresh implementation, not a fork of calcGPT. The prebuilt calculator binary was compiled with CE C/C++ Toolchain v15.0.
 
@@ -20,7 +20,7 @@ A native messaging-style TI-84 Plus CE application and a headless Raspberry Pi Z
 | `tests/` | Host-side tests and simulated serial integration |
 | `docs/` | Wire protocol, test results, upstream licenses |
 
-**Hardware-test release:** the launcher and both program slots compile and the 20 host tests pass; no real TI-84 Plus CE, Pi Zero W, or camera was attached to the development environment. Follow the staged hardware checks below. Back up calculator variables before testing any new native program.
+**Hardware-test release:** the launcher and both program slots compile and the 21 host tests pass; no real TI-84 Plus CE, Pi Zero W, or camera was attached to the development environment. Follow the staged hardware checks below. Back up calculator variables before testing any new native program.
 
 ## 2. Raspberry Pi installation (first)
 
@@ -42,7 +42,7 @@ Use **Raspberry Pi OS Lite (32-bit)**, ideally Bookworm for the first test. Trix
    sudo bash install.sh
    ```
 
-   This installs distro Python packages (no heavyweight OpenAI SDK), NetworkManager, dnsmasq-base and camera tools if available. It copies the backend to `/opt/pi84-runtime/0.2.0`, installs the fixed bootstrap in `/opt/pi84-bootstrap`, creates the systemd service and enables it for future boots. It prints a unique setup SSID/password. **Save those credentials.** The installer does not start the new service automatically on the current boot so SSH remains connected until you choose.
+   This installs distro Python packages (no heavyweight OpenAI SDK), NetworkManager, dnsmasq-base and camera tools if available. It copies the backend to `/opt/pi84-runtime/0.2.1`, installs the fixed bootstrap in `/opt/pi84-bootstrap`, creates the systemd service and enables it for future boots. On a fresh installation it prints the default setup SSID `Pi84PlusCE` and password `rasberryti`. Existing custom setup credentials are preserved. The installer does not start the new service automatically on the current boot so SSH remains connected until you choose.
 4. Before starting it, verify the camera:
 
    ```bash
@@ -76,7 +76,7 @@ When PI84 runs, it should expose a USB CDC ACM serial device; the Pi searches fo
 Before connecting to the setup network, obtain a Groq API key at https://console.groq.com/keys. Do not paste it into this chat or share it publicly.
 
 - Each time the Pi's backend starts, it gives NetworkManager about **30 seconds** to connect to saved networks. This timer starts when the backend starts, after any configured OTA startup check, not at electrical power-on. Wi-Fi scanning and starting the AP take additional time.
-- If there is no Wi-Fi connection after that period, or no working key/model on a connected network, the Pi opens its private WPA2 `Pi84-Setup-XXXX` network.
+- If there is no Wi-Fi connection after that period, or no working key/model on a connected network, the Pi opens its WPA2 setup network: **SSID `Pi84PlusCE`, password `rasberryti`** on a fresh installation.
 - The calculator automatically shows the SSID/password when it receives the setup status; or select MODE → Connection information. If needed, read the credentials on the Pi with `cd /opt/pi84-current && sudo python3 -m pi84 --print-setup`.
 - Join the setup network on your phone/PC. Many devices will show the captive portal automatically. If yours does not, open **http://10.42.0.1** (HTTP, not HTTPS).
 - Choose or enter your 2.4 GHz Wi-Fi SSID, password, API key (or leave it blank to retain the previously stored key), and model ID.
@@ -87,7 +87,7 @@ Before connecting to the setup network, obtain a Groq API key at https://console
 
 The portal supports open or WPA/WPA2 personal networks, hidden SSIDs, and manual entry. It does not implement WPA-Enterprise or upstream captive-portal sign-in. A WPA3-only or 5 GHz-only network may not be compatible with the original Zero W. Use an authorized personal/home network.
 
-The setup hotspot is password-protected and the web server is bound to the setup IP only. The form uses a per-session anti-CSRF token and does not log credentials. It is HTTP over the WPA2-protected local link, **not HTTPS**, so only join the private setup network yourself; do not share its passphrase. Keys are stored as plaintext in a root-only (0600) configuration file, and Wi-Fi credentials live in NetworkManager's saved profiles. The OS administrator can read them; nmcli may temporarily expose Wi-Fi arguments to other local users while connecting. This is not a hardware-backed secret vault.
+The setup hotspot is password-protected and the web server is bound to the setup IP only. The form uses a per-session anti-CSRF token and does not log credentials. It is HTTP over the WPA2-protected local link, **not HTTPS**. The default hotspot password is intentionally shared across all fresh Pi84 installations and is public; use initial setup only in a trusted environment. For private use, edit `setup_ssid` and `setup_password` in the root-only configuration file as shown in section 6, using a new unique password of 8–63 characters before submitting sensitive information. Multiple nearby units with the same default SSID may be difficult to distinguish. Keys are stored as plaintext in a root-only (0600) configuration file, and Wi-Fi credentials live in NetworkManager's saved profiles. The OS administrator can read them; nmcli may temporarily expose Wi-Fi arguments to other local users while connecting. This is not a hardware-backed secret vault.
 
 Photos and prompts are sent over HTTPS to Groq. Do not photograph or upload private information without permission.
 
@@ -148,6 +148,8 @@ sudo systemctl start pi84
 | camera_index | 0 |
 | serial_port | empty = USB VID/PID auto-detect; set `/dev/ttyACM0` only for diagnostics if auto-detection fails |
 | setup_after | 30 seconds |
+| setup_ssid | Pi84PlusCE (fresh install) |
+| setup_password | rasberryti (fresh install; change for private use) |
 | wlan | wlan0 |
 | model | qwen/qwen3.8-27b |
 

@@ -1,11 +1,11 @@
 import json
 import os
-import secrets
-import string
 import tempfile
 import threading
 from pathlib import Path
 
+DEFAULT_SETUP_SSID = "Pi84PlusCE"
+DEFAULT_SETUP_PASSWORD = "rasberryti"
 DEFAULT_MODEL = "qwen/qwen3.8-27b"
 DEFAULTS = {"api_key": "", "model": DEFAULT_MODEL, "camera_width": 1920,
             "camera_height": 1080, "serial_port": "", "wlan": "wlan0",
@@ -24,11 +24,10 @@ class Config:
                 self.data.update(json.loads(self.path.read_text(encoding="utf-8")))
             changed = False
             if not self.data.get("setup_password"):
-                self.data["setup_password"] = "".join(secrets.choice(
-                    string.ascii_letters + string.digits) for _ in range(12))
+                self.data["setup_password"] = DEFAULT_SETUP_PASSWORD
                 changed = True
             if not self.data.get("setup_ssid"):
-                self.data["setup_ssid"] = "Pi84-Setup-" + secrets.token_hex(2).upper()
+                self.data["setup_ssid"] = DEFAULT_SETUP_SSID
                 changed = True
             if changed or not self.path.exists():
                 self._save()

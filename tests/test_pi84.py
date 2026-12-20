@@ -125,6 +125,20 @@ class AssetTests(unittest.TestCase):
 
 
 class ConfigPortalTests(unittest.TestCase):
+    def test_fresh_setup_defaults_and_custom_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / "config.json"
+            cfg = Config(file)
+            self.assertEqual(cfg.get("setup_ssid"), "Pi84PlusCE")
+            self.assertEqual(cfg.get("setup_password"), "rasberryti")
+            saved = json.loads(file.read_text())
+            self.assertEqual(saved["setup_ssid"], "Pi84PlusCE")
+            self.assertEqual(saved["setup_password"], "rasberryti")
+            cfg.update(setup_ssid="MyPi84", setup_password="custom-passphrase")
+            reopened = Config(file)
+            self.assertEqual(reopened.get("setup_ssid"), "MyPi84")
+            self.assertEqual(reopened.get("setup_password"), "custom-passphrase")
+
     def test_private_persisted_config(self):
         with tempfile.TemporaryDirectory() as directory:
             file=Path(directory)/"config.json"

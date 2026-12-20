@@ -18,12 +18,13 @@ import unittest
 from unittest.mock import patch
 import zlib
 
-from pi84 import protocol as p, update_assets
+from pi84 import __version__, protocol as p, update_assets
 from pi84.config import Config
 from pi84.release_format import ti_payload, extract_runtime, version_number, read_manifest
 from pi84.service import Session
 
 ROOT=Path(__file__).resolve().parents[1]
+RELEASE_VERSION = version_number(__version__)
 sys.path.insert(0,str(ROOT/"pi/bootstrap"))
 import ota
 
@@ -51,7 +52,7 @@ class ReleaseTests(unittest.TestCase):
                 info=tarfile.TarInfo(name);info.type=kind;info.linkname="/etc/passwd";info.size=0
                 tar.addfile(info,io.BytesIO())
             with tempfile.TemporaryDirectory() as dest:
-                with self.assertRaises(ValueError):extract_runtime(stream.getvalue(),dest,"0.2.0")
+                with self.assertRaises(ValueError):extract_runtime(stream.getvalue(),dest,__version__)
 
     def test_signed_stage_tamper_downgrade_and_rollback(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -77,7 +78,7 @@ class ReleaseTests(unittest.TestCase):
                 ota.stage("owner/repo",public,old,releases,failed,fake)
             asset.write_bytes(valid_asset)
             new=ota.stage("owner/repo",public,old,releases,failed,fake)
-            self.assertEqual(new.name,"0.2.0")
+            self.assertEqual(new.name,__version__)
             # Reuse identical completed stage after interrupted activation.
             self.assertEqual(ota.stage("owner/repo",public,old,releases,failed,fake),new)
             self.assertIsNone(ota.stage("owner/repo",public,new,releases,failed,fake))
@@ -86,15 +87,15 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(current.resolve(),new)
             ota.recover_pending(current,releases,pending,failed)
             self.assertEqual(current.resolve(),old)
-            self.assertEqual(json.loads(failed.read_text())["version"],"0.2.0")
+            self.assertEqual(json.loads(failed.read_text())["version"],__version__)
             self.assertIsNone(ota.stage("owner/repo",public,old,releases,failed,fake))
 
     def test_update_selection_and_probation(self):
         with patch.object(update_assets,"PENDING",Path("/nonexistent/pi84-probation")):
             header,raw=update_assets.get_update(struct.pack("<BI",0,256),ROOT/"pi")
-            self.assertEqual(struct.unpack("<BIHI",header),(1,512,len(raw),zlib.crc32(raw)&0xffffffff))
+            self.assertEqual(struct.unpack("<BIHI",header),(1,RELEASE_VERSION,len(raw),zlib.crc32(raw)&0xffffffff))
             self.assertEqual(raw,ti_payload((ROOT/"release/P84B.8xp").read_bytes(),1))
-            self.assertIsNone(update_assets.get_update(struct.pack("<BI",0,512),ROOT/"pi"))
+            self.assertIsNone(update_assets.get_update(struct.pack("<BI",0,RELEASE_VERSION),ROOT/"pi"))
         with tempfile.TemporaryDirectory() as f:
             pending=Path(f)/"pending";pending.touch()
             with patch.object(update_assets,"PENDING",pending):
@@ -167,7 +168,7 @@ class ReleaseTests(unittest.TestCase):
                 receive_until(p.UPDATE_END)
                 header=next(f.payload for f in frames if f.kind==p.UPDATE_BEGIN)
                 slot,version,size,crc=struct.unpack("<BIHI",header)
-                self.assertEqual((slot,version),(0,512))
+                self.assertEqual((slot,version),(0,RELEASE_VERSION))
                 raw=bytearray()
                 for f in frames:
                     if f.kind==p.UPDATE_DATA:

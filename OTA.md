@@ -1,4 +1,4 @@
-# Pi84 signed over-the-air updates (v0.2.0)
+# Pi84 signed over-the-air updates (v0.2.1)
 
 ## What happens automatically
 
@@ -14,7 +14,7 @@ The GitHub repository is not itself trusted to run code. The private signing key
 
 ## Initial installation (one time)
 
-Use the v0.2.0 package, not the earlier v0.1.0 build. On the calculator transfer **clibs.8xg**, the new **PI84.8xp launcher**, and **P84A.8xp initial app**. Do NOT need to transfer P84B initially; the OTA mechanism will create it. Both P84A and P84B are included for release building. Launch PI84 from Cesium or CEAshell. OS 5.2.2 supports native programs; you already have the relevant shells. The new PI84 file replaces the old direct chat application. Back up your calculator first.
+Use the v0.2.1 package, not the earlier v0.1.0 build. On the calculator transfer **clibs.8xg**, the new **PI84.8xp launcher**, and **P84A.8xp initial app**. Do NOT need to transfer P84B initially; the OTA mechanism will create it. Both P84A and P84B are included for release building. Launch PI84 from Cesium or CEAshell. OS 5.2.2 supports native programs; you already have the relevant shells. The new PI84 file replaces the old direct chat application. Back up your calculator first.
 
 Install the Pi side using the README. Wi-Fi/API settings remain in /var/lib/pi84 and NetworkManager profiles; the old runtime is not overwritten.
 
@@ -48,7 +48,7 @@ This configures the repository and pins the public key in root-only settings. OT
 When changing Pi84:
 
 1. Edit source files as usual.
-2. Increment the version string in `pi/pi84/__init__.py` — e.g. change 0.2.0 to 0.2.1. Use numeric major.minor.patch with each component <= 255.
+2. Increment the version string in `pi/pi84/__init__.py` — e.g. change 0.2.1 to 0.2.2. Use numeric major.minor.patch with each component <= 255.
 3. Build both calculator slots and the matching Pi runtime with CEdev v15.0 available on PATH:
 
    ```bash
@@ -63,7 +63,7 @@ When changing Pi84:
    python3 tools/sign_release.py /path/to/pi84-private.pem
    ```
 
-5. Create a GitHub **Release**, not just a Git commit, with a tag that matches the version exactly (e.g. **v0.2.1**). Upload all three files generated in the `publish/` folder as release assets:
+5. Create a GitHub **Release**, not just a Git commit, with a tag that matches the version exactly (e.g. **v0.2.2**). Upload all three files generated in the `publish/` folder as release assets:
 
    - pi84-manifest.json
    - pi84-manifest.sig
@@ -81,7 +81,7 @@ When changing Pi84:
 
 7. Connect/open the existing calculator app (or leave it open through Pi startup). When the backend is online, it automatically checks for the newer slot; **MODE → Check calculator update** also requests the currently installed Pi release manually. The app downloads and switches to the update when idle in chat.
 
-The package ships an unsigned initial runtime archive for v0.2.0. You can practice signing it without changing the existing installation, but the devices will not reinstall the same version. To exercise a real update, first build **v0.2.1** and publish it.
+The package ships an unsigned initial runtime archive for v0.2.1. You can practice signing it without changing the existing installation, but the devices will not reinstall the same version. To exercise a real update, first build **v0.2.2** and publish it.
 
 ## Recovery and diagnostics
 
@@ -97,7 +97,7 @@ The Pi keeps earlier version directories under /opt/pi84-runtime. If a new relea
 
 ```bash
 sudo systemctl stop pi84
-sudo ln -sfn /opt/pi84-runtime/0.2.0 /opt/pi84-current
+sudo ln -sfn /opt/pi84-runtime/0.2.1 /opt/pi84-current
 # Disable OTA temporarily to prevent reinstalling the release you rolled back.
 sudo mv /var/lib/pi84/ota.json /var/lib/pi84/ota.disabled.json
 sudo systemctl start pi84

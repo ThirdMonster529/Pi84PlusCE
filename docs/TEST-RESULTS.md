@@ -1,9 +1,9 @@
-# Pi84 v0.2.0 release validation
+# Pi84 v0.2.1 release validation
 
 ## Passed
 
 - CE C/C++ Toolchain v15.0: fixed PI84 launcher and P84A/P84B native applications compiled. All are provided as actual TI transfer files. Toolchain emits upstream assembly .note.GNU-stack warnings; linking succeeds.
-- All 20 automated host tests pass. This includes the 13 prior serial/chat/portal/camera/wrapping tests plus seven OTA tests:
+- All 21 automated host tests pass, including a new regression test for fresh setup credentials and preservation of custom credentials, the 13 prior serial/chat/portal/camera/wrapping tests, and seven OTA tests:
   - archive path traversal and symlink rejection
   - version and downgrade validation
   - TI transfer header, slot name, payload/checksum validation
@@ -20,4 +20,4 @@
 - Exact Arducam sensor and autofocus.
 - Actual startup time and energy consumption.
 
-Do not treat passing simulated tests as proof of hardware compatibility. First test the native launcher, chat, camera and captive portal using the hardware checklist, then publish a small v0.2.1 update. Back up first.
+Do not treat passing simulated tests as proof of hardware compatibility. First test the native launcher, chat, camera and captive portal using the hardware checklist, then publish a small v0.2.2 update. Back up first.
