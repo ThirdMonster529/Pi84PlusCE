@@ -1,0 +1,19 @@
+#ifndef PI84_PROTOCOL_H
+#define PI84_PROTOCOL_H
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+
+#define P_MAX 1024
+#define P_OVERHEAD 11
+#define P_FRAME (P_MAX + P_OVERHEAD)
+enum {
+    P_HELLO=1, P_CHAT, P_CAPTURE, P_IMAGE_CHAT, P_NEW_CHAT, P_SETUP,
+    P_CANCEL, P_DISCARD, P_UPDATE_CHECK, P_STATUS=129, P_CHUNK, P_DONE, P_ERROR,
+    P_PREVIEW_BEGIN, P_PREVIEW_DATA, P_PREVIEW_END, P_UPDATE_BEGIN, P_UPDATE_DATA, P_UPDATE_END, P_UPDATE_NONE
+};
+typedef void (*packet_cb)(uint8_t kind, uint16_t id, const uint8_t *data, uint16_t n);
+typedef struct { uint8_t buf[P_FRAME]; uint16_t used; } parser_t;
+uint16_t packet_encode(uint8_t *out, uint8_t kind, uint16_t id, const void *data, uint16_t n);
+void parser_feed(parser_t *p, const uint8_t *bytes, size_t n, packet_cb cb);
+#endif

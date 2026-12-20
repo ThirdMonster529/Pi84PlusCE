@@ -1,0 +1,128 @@
+# Pi84 signed over-the-air updates (v0.2.0)
+
+## What happens automatically
+
+1. At a Pi84 service startup, the fixed bootstrap checks whether OTA is configured and a network is connected. It waits at most about eight seconds for NetworkManager to connect; when there is no network, it skips the check and the normal setup portal starts. If Internet is unavailable or the release is missing, the current version still runs. A check may take additional time for signed downloads and validation.
+2. It fetches the latest release manifest from the configured public GitHub repository. The release must have a version newer than the current runtime, a signature from your pinned Ed25519 public key, and an exact SHA-256/length match for the runtime archive. Downgrades are not applied automatically.
+3. The bootstrap validates archive member paths, program files and Python syntax, runs an offline self-test, and stages the release in a new version directory. It does not overwrite the running code. It switches the current-release symlink atomically and starts the new backend.
+4. Previous Pi versions stay on disk. If the new backend fails its startup probation (30 seconds plus a fresh initialization marker from its PID), the bootstrap restores the previous version and records the failed version. If the Pi loses power during probation, the next startup rolls back. A process that survives initialization can still have functional bugs; this is not a full functional health check.
+5. When a calculator running an OTA-capable Pi84 slot connects, it checks the Pi for a newer calculator build. The Pi only offers the calculator payload belonging to its current release after the probation window.
+6. The calculator downloads the payload to its *inactive* protected program slot. It verifies each frame, byte offset, total length, CRC32, native-program token and readback. The active program remains unchanged. After disconnecting USB and ending GraphX, it archives the new program, writes its version/checksum marker, and attempts to launch the fixed PI84 launcher again.
+7. The fixed launcher selects the newest valid A/B slot. The other slot remains for recovery. If automatic relaunch does not work on your OS/shell, reopen PI84 manually.
+
+The GitHub repository is not itself trusted to run code. The private signing key determines which code your Pi accepts. The calculator trusts the physically connected Pi and uses CRC32 for integrity, not a separate signature verifier. Pi84 does not update the calculator's OS, Cesium, CE libraries, or its fixed launcher over the air. It does not update the stable Pi bootstrap itself. If a future release requires a new bootstrap or calculator launcher, that is a separate manual upgrade.
+
+## Initial installation (one time)
+
+Use the v0.2.0 package, not the earlier v0.1.0 build. On the calculator transfer **clibs.8xg**, the new **PI84.8xp launcher**, and **P84A.8xp initial app**. Do NOT need to transfer P84B initially; the OTA mechanism will create it. Both P84A and P84B are included for release building. Launch PI84 from Cesium or CEAshell. OS 5.2.2 supports native programs; you already have the relevant shells. The new PI84 file replaces the old direct chat application. Back up your calculator first.
+
+Install the Pi side using the README. Wi-Fi/API settings remain in /var/lib/pi84 and NetworkManager profiles; the old runtime is not overwritten.
+
+**Test the basic chat/camera/launcher on your hardware before enabling OTA.** Especially important: make sure the fixed launcher can start P84A and return to your shell on OS 5.2.2.
+
+## Configure your GitHub repository
+
+For the first implementation use a **public repository** (private release authentication is not implemented). You can create any repository name. Do not commit API keys, Wi-Fi passwords or the private signing key. The runtime and calculator binaries contain no Groq key.
+
+On your development PC with OpenSSL 3 (Linux, WSL, or an OpenSSL installation on Windows), generate a key pair once:
+
+```bash
+openssl genpkey -algorithm ED25519 -out pi84-private.pem
+openssl pkey -in pi84-private.pem -pubout -out pi84-public.pem
+```
+
+Store `pi84-private.pem` outside the Git repository, in a secure local location; back it up. Do not send it to the Pi, GitHub, or ChatGPT. Only copy `pi84-public.pem` to the Pi.
+
+For example:
+
+```bash
+scp pi84-public.pem YOUR_PI_USER@pi84.local:~/
+ssh YOUR_PI_USER@pi84.local
+sudo python3 /opt/pi84-bootstrap/configure.py YOUR_GITHUB_USERNAME/YOUR_REPO ~/pi84-public.pem
+```
+
+This configures the repository and pins the public key in root-only settings. OTA is disabled by default and will only become active when you do this. Repository configuration must be local on the device, not through the unsecured Internet.
+
+## Publishing an update
+
+When changing Pi84:
+
+1. Edit source files as usual.
+2. Increment the version string in `pi/pi84/__init__.py` — e.g. change 0.2.0 to 0.2.1. Use numeric major.minor.patch with each component <= 255.
+3. Build both calculator slots and the matching Pi runtime with CEdev v15.0 available on PATH:
+
+   ```bash
+   python3 tools/build_release.py
+   ```
+
+   The script updates the calculator compile-time version, builds P84A and P84B, and produces `release/pi84-runtime.tar.gz`, containing the Python modules and both compiled programs. The fixed PI84 launcher produced by this script is only needed for a **new manual installation**; it is not part of the OTA archive.
+
+4. Sign the generated runtime on your PC (provide the path to your private key outside the repository):
+
+   ```bash
+   python3 tools/sign_release.py /path/to/pi84-private.pem
+   ```
+
+5. Create a GitHub **Release**, not just a Git commit, with a tag that matches the version exactly (e.g. **v0.2.1**). Upload all three files generated in the `publish/` folder as release assets:
+
+   - pi84-manifest.json
+   - pi84-manifest.sig
+   - pi84-runtime.tar.gz
+
+   Mark it as a published, current/latest release. Do not edit the asset after signing. Sign again if the contents change, and use a new version for a new release.
+
+6. Restart the Pi service or reboot the Pi when it can access your repository:
+
+   ```bash
+   sudo systemctl restart pi84
+   ```
+
+   The backend checks GitHub once during service startup. If Wi-Fi is unavailable at that time it skips OTA; after initial captive-portal provisioning, restart or reboot to check again. No periodic Internet polling is implemented.
+
+7. Connect/open the existing calculator app (or leave it open through Pi startup). When the backend is online, it automatically checks for the newer slot; **MODE → Check calculator update** also requests the currently installed Pi release manually. The app downloads and switches to the update when idle in chat.
+
+The package ships an unsigned initial runtime archive for v0.2.0. You can practice signing it without changing the existing installation, but the devices will not reinstall the same version. To exercise a real update, first build **v0.2.1** and publish it.
+
+## Recovery and diagnostics
+
+Current Pi runtime:
+
+```bash
+readlink -f /opt/pi84-current
+cat /opt/pi84-current/VERSION
+sudo journalctl -u pi84 -n 100 --no-pager
+```
+
+The Pi keeps earlier version directories under /opt/pi84-runtime. If a new release is faulty after its 30-second probation, you can intentionally select a previous version:
+
+```bash
+sudo systemctl stop pi84
+sudo ln -sfn /opt/pi84-runtime/0.2.0 /opt/pi84-current
+# Disable OTA temporarily to prevent reinstalling the release you rolled back.
+sudo mv /var/lib/pi84/ota.json /var/lib/pi84/ota.disabled.json
+sudo systemctl start pi84
+```
+
+Substitute the actual known-good version. This is a local administrator recovery operation. To re-enable OTA, restore the configuration file or rerun configure.py once the release is fixed.
+
+The automatic rollback records a failed version in /var/lib/pi84/ota-failed.json and skips it and older offers. Publish a higher version to recover from a failed release. If a valid release was staged but never activated, it can be reused only after its files match the newly authenticated bundle exactly; the updater refuses to overwrite a mismatched existing version directory.
+
+Calculator recovery:
+- Do not turn off the calculator while it is archiving the new slot.
+- When both slots are valid, hold 2nd as the PI84 launcher starts to choose the other valid slot. The default is newest verified version. If your shell does not pass the 2nd key through to the launcher, you can select the known-good P84A or P84B explicitly in Cesium.
+- If the launcher fails on your OS, launch the known-good payload directly via Cesium; send an initial package back over TI Connect CE if needed. Only the inactive slot is written when an update arrives.
+- Make a TI Connect backup before testing the first OTA installation.
+
+Caveats: a valid CRC establishes file integrity, not that a new app is bug-free. The calculator has no independent cryptographic trust anchor, and storage operations, archive GC, launcher handoff, and exact free-memory behavior on OS 5.2.2 need physical testing. A two-slot update requires enough free calculator RAM for the incoming protected program (up to the bounded 48,000 bytes, plus normal OS overhead) and enough archive for both slots. The launcher and stable bootstrap are intentionally kept outside the regular updater. Release transport uses HTTPS; release authenticity is pinned to your external signing key.
+
+## Notes about your Pi Zero W
+
+Bookworm Lite 32-bit is my suggested starting point. Both Bookworm and Trixie use NetworkManager. Pi84 creates its AP using explicit manual IPv4 configuration with a dedicated dnsmasq process for DHCP/DNS, so it avoids relying on distro-specific automatic hotspot/shared-mode settings. The hardware and distro combination still requires testing; no claim is made that one boot time or hotspot behavior is proven better.
+
+Your described 12MP Sony autofocus CSI camera is likely an IMX708-based Arducam, but the IMX477 autofocus version also exists. Verify with:
+
+```bash
+rpicam-hello --list-cameras
+```
+
+Do not install a sensor-specific overlay until the sensor is identified. The initial output remains at 1920x1080 for resource use on an original Zero W, configurable after hardware testing.
