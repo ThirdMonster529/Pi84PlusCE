@@ -1,0 +1,41 @@
+"""Runtime side of the root-owned bootstrap's on-demand signed update bridge."""
+import os
+import time
+import uuid
+from pathlib import Path
+
+from .calc_ota import atomic_json, read_json, TransferError
+
+def check(cancel, progress, directory=None):
+    # A runtime received by an older bootstrap must never attempt to activate
+    # itself. The local installer upgrades the stable bootstrap once.
+    if directory is None:
+        value = os.environ.get("PI84_OTA_BRIDGE")
+        if not value:
+            return "bootstrap_required", None
+        directory = Path(value)
+    else:
+        directory = Path(directory)
+    token = uuid.uuid4().hex
+    request = directory / "request.json"
+    response = directory / "response.json"
+    atomic_json(request, {"id": token, "action": "check"})
+    deadline = time.monotonic() + 65
+    next_progress = 0
+    while not cancel.is_set() and time.monotonic() < deadline:
+        result = read_json(response, {})
+        if isinstance(result, dict) and result.get("id") == token:
+            state = result.get("state")
+            if state in ("ready", "current", "disabled", "offline", "error", "busy", "blocked"):
+                return state, (directory, token) if state == "ready" else None
+        now = time.monotonic()
+        if now >= next_progress:
+            progress()
+            next_progress = now + 4
+        cancel.wait(.2)
+    raise TransferError("GitHub check cancelled or timed out.")
+
+
+def apply(ticket):
+    directory, token = ticket
+    atomic_json(directory / "request.json", {"id": token, "action": "apply"})

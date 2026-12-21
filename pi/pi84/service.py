@@ -12,7 +12,8 @@ import serial
 from serial.tools import list_ports
 
 from . import protocol as p
-from . import camera, groq, update_assets, preferences
+from . import camera, groq, update_assets, preferences, calc_ota, remote_update
+from . import __version__
 from .history import History
 
 LOG = logging.getLogger("pi84.usb")
@@ -38,6 +39,10 @@ class Session:
         self.live = None
         self.live_at = 0
         self.modern = False
+        self.ota_journal = calc_ota.Journal(config.path.parent / "calculator-ota.json")
+        self.update_acks = queue.Queue(maxsize=8)
+        self.update_request = None
+        self.restart_until = 0
 
     def ensure_history(self):
         if self.store is None:
@@ -160,27 +165,70 @@ class Session:
         else:
             self.emit(p.DONE, request)
 
+    def do_update(self, frame, cancel):
+        """Legacy clients are supported, but only negotiated clients ACK each write."""
+        req=frame.request
+        try:
+            result = update_assets.get_update(frame.payload)
+            slot, running = struct.unpack_from("<BI",frame.payload)
+            modern = len(frame.payload)==6
+            manual = modern and bool(frame.payload[5]&2)
+            if not modern:
+                self.ota_journal.running(slot,running)
+            LOG.info("Calculator update check: slot %s, running %s, Pi %s%s",
+                     "AB"[slot],calc_ota.version_text(running),__version__," (manual)" if manual else "")
+            if result == "WAIT":
+                self.emit(p.UPDATE_NONE,req,b"WAIT",cancel)
+            elif result is not None:
+                header,raw=result
+                calc_ota.send_program(self,frame,cancel,header,raw,modern)
+            elif manual and update_assets.PENDING.exists():
+                self.emit(p.UPDATE_NONE,req,b"WAIT",cancel)
+            elif manual:
+                state,ticket=remote_update.check(cancel,lambda:self.emit(
+                    p.UPDATE_PROGRESS,req,b"Checking signed GitHub release...",cancel))
+                if state=="ready":
+                    self.emit(p.UPDATE_PROGRESS,req,b"Pi update verified. Restarting...",cancel)
+                    self.emit(p.UPDATE_NONE,req,b"RESTART",cancel)
+                    calc_ota.wait_ack(self.update_acks,calc_ota.ACK_RESTART,0,cancel,self.closed,time.monotonic()+15)
+                    # Only request activation after the live calculator has acknowledged.
+                    remote_update.apply(ticket)
+                    self.restart_until=time.monotonic()+70
+                else:
+                    messages={"bootstrap_required":"Install new Pi bootstrap first.",
+                              "current":"Pi and calculator are up to date.",
+                              "disabled":"GitHub OTA not configured. Local app current.",
+                              "offline":"No Wi-Fi for GitHub check.",
+                              "error":"GitHub check failed. See Pi log.",
+                              "busy":"Pi startup verification in progress.",
+                              "blocked":"Last release failed probation. Publish a newer signed release."}
+                    self.emit(p.UPDATE_NONE,req,messages[state],cancel)
+            else:
+                self.emit(p.UPDATE_NONE,req,b"",cancel)
+        except calc_ota.TransferError as exc:
+            LOG.warning("Calculator OTA stopped: %s",exc)
+            if not cancel.is_set() and not self.closed.is_set():
+                self.emit(p.ERROR,req,str(exc),cancel)
+        except (ValueError,OSError,KeyError):
+            LOG.exception("Calculator OTA unavailable")
+            self.emit(p.ERROR,req,"Calculator update unavailable or invalid. See Pi log.",cancel)
+        except Exception:
+            LOG.exception("Unexpected calculator OTA failure")
+            self.emit(p.ERROR,req,"Update failed. See Pi log.",cancel)
+        finally:
+            with self.lock:
+                if self.active and self.active[0]==req:
+                    self.active=None
+                self.update_request=None
+
     def do_job(self, frame, cancel):
+        if frame.kind == p.UPDATE_CHECK:
+            self.do_update(frame,cancel)
+            return
         error, is_preview = None, False
         terminal = None
         try:
-            if frame.kind == p.UPDATE_CHECK:
-                result = update_assets.get_update(frame.payload)
-                if result is None or result == "WAIT":
-                    with self.lock:
-                        self.active=None
-                    self.emit(p.UPDATE_NONE,frame.request,b"WAIT" if result=="WAIT" else b"",cancel)
-                    return
-                header, raw = result
-                self.emit(p.UPDATE_BEGIN,frame.request,header,cancel)
-                for start in range(0,len(raw),p.MAX_PAYLOAD-2):
-                    if cancel.is_set():return
-                    self.emit(p.UPDATE_DATA,frame.request,start.to_bytes(2,"little")+raw[start:start+p.MAX_PAYLOAD-2],cancel)
-                with self.lock:
-                    self.active=None
-                self.emit(p.UPDATE_END,frame.request,cancel=cancel)
-                return
-            elif frame.kind in (p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,p.CHAT_DELETE,p.CHAT_CURRENT,p.USAGE_GET) or (frame.kind==p.NEW_CHAT and self.modern):
+            if frame.kind in (p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,p.CHAT_DELETE,p.CHAT_CURRENT,p.USAGE_GET) or (frame.kind==p.NEW_CHAT and self.modern):
                 self.management(frame,cancel)
             elif frame.kind == p.LIVE_STOP:
                 self.close_live()
@@ -319,8 +367,24 @@ class Session:
             self.handshake = True
             self.emit(p.STATUS, payload=self.network.status())
             self.prefs()
+            self.emit(p.UPDATE_CAPS,payload=b"\x01")
             return
-        if not self.handshake or not frame.request:
+        if not self.handshake:
+            return
+        if frame.kind==p.UPDATE_REPORT and frame.request==0:
+            try:
+                self.ota_journal.running(*calc_ota.decode_report(frame.payload))
+                self.emit(p.UPDATE_REPORT_OK)
+            except ValueError:
+                LOG.warning("Invalid calculator update report ignored")
+            return
+        if not frame.request:
+            return
+        if frame.kind==p.UPDATE_ACK:
+            with self.lock:
+                if self.update_request==frame.request and self.active and self.active[0]==frame.request:
+                    try:self.update_acks.put_nowait(frame.payload)
+                    except queue.Full:self.active[1].set()
             return
         if frame.kind == p.CANCEL:
             with self.lock:
@@ -328,6 +392,12 @@ class Session:
                     self.active[1].set()
             return
         with self.lock:
+            if time.monotonic()<self.restart_until:
+                if frame.kind==p.UPDATE_CHECK:
+                    self.emit(p.UPDATE_NONE,frame.request,b"WAIT")
+                else:
+                    self.emit(p.ERROR,frame.request,"Pi update restarting. Please wait.")
+                return
             if self.active:
                 self.emit(p.ERROR, frame.request, "Previous request is still finishing. Try again.")
                 return
@@ -346,6 +416,9 @@ class Session:
                                 p.CHAT_DELETE,p.EDIT_CHAT,p.LIVE_FRAME,p.LIVE_STOP,p.CHAT_CURRENT,p.USAGE_GET,p.NEW_CHAT,p.SAVED_PHOTO):
                 cancel = threading.Event()
                 self.active = (frame.request, cancel)
+                if frame.kind==p.UPDATE_CHECK:
+                    self.update_acks=queue.Queue(maxsize=8)
+                    self.update_request=frame.request
                 self.worker = threading.Thread(target=self.do_job, args=(frame, cancel), daemon=True)
                 self.worker.start()
             else:
@@ -360,7 +433,8 @@ class Session:
                 # Control replies are separate so the I/O thread cannot block on its own queue.
                 for _ in range(8):
                     try:
-                        port.write(self.control.get_nowait())
+                        packet=self.control.get_nowait()
+                        if port.write(packet)!=len(packet):raise OSError("Short USB write")
                     except queue.Empty:
                         break
                 for _ in range(16):
@@ -368,7 +442,7 @@ class Session:
                         packet = self.out.get_nowait()
                     except queue.Empty:
                         break
-                    port.write(packet)
+                    if port.write(packet)!=len(packet):raise OSError("Short USB write")
                 data = port.read(min(4096, max(1, port.in_waiting)))
                 for frame in self.decoder.feed(data):
                     self.handle(frame)
@@ -398,6 +472,8 @@ def find_port(config):
 
 def usb_loop(config, network, shutdown):
     native_seen=None
+    native_candidate=None
+    native_since=0
     from . import native_usb
     from pathlib import Path
     while not shutdown.is_set():
@@ -406,8 +482,16 @@ def usb_loop(config, network, shutdown):
             if config.get("native_usb"):
                 device=native_usb.native_device()
                 if device is None:
-                    native_seen=None
-                elif device!=native_seen and not update_assets.PENDING.exists():
+                    native_seen=native_candidate=None
+                elif device!=native_candidate:
+                    native_candidate=device
+                    native_since=time.monotonic()
+                elif device!=native_seen and time.monotonic()-native_since>=3 and not update_assets.PENDING.exists():
+                    journal=calc_ota.read_json(config.path.parent/"calculator-ota.json",{})
+                    attempt=journal.get("attempt",{}) if isinstance(journal,dict) else {}
+                    if isinstance(attempt,dict) and attempt.get("state") in ("transferring","awaiting_install","sent_unconfirmed") and isinstance(attempt.get("time"),(int,float)) and time.time()-attempt["time"]<90:
+                        shutdown.wait(.8)
+                        continue
                     native_seen=device
                     try:
                         native_usb.automatic(config,Path(__file__).resolve().parents[1])
@@ -415,12 +499,12 @@ def usb_loop(config, network, shutdown):
                         LOG.warning("Native USB sync stopped. Review with manual probe.")
             shutdown.wait(0.8)
             continue
-        native_seen=None
+        native_seen=native_candidate=None
         try:
             with serial.Serial(path, 115200, timeout=0.012, write_timeout=2,
                                exclusive=True) as port:
                 LOG.info("Calculator serial port opened")
                 Session(config, network).run(port, shutdown)
-        except (serial.SerialException, OSError):
-            LOG.info("Serial disconnected or unavailable")
+        except (serial.SerialException, OSError) as exc:
+            LOG.info("Serial disconnected or unavailable: %s",type(exc).__name__)
             shutdown.wait(0.5)

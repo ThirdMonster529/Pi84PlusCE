@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import ota
+from manual_ota import ManualOTA
 
 LOG=logging.getLogger("pi84.boot")
 stopping=False
@@ -26,14 +27,15 @@ def run_backend(runtime, probation=False):
     start=time.monotonic()
     health=Path("/run/pi84/backend-health.json")
     health.unlink(missing_ok=True)
-    env=dict(os.environ,PI84_HEALTH_FILE=str(health))
+    bridge=ManualOTA(runtime)
+    env=dict(os.environ,PI84_HEALTH_FILE=str(health),PI84_OTA_BRIDGE=str(bridge.directory))
     child=subprocess.Popen([sys.executable,"-m","pi84"],cwd=runtime,env=env)
     confirmed=False
     while child.poll() is None:
         if stopping:
             child.terminate()
-            try:return child.wait(timeout=45),False
-            except subprocess.TimeoutExpired:child.kill();return child.wait(),False
+            try:return child.wait(timeout=45),False,None
+            except subprocess.TimeoutExpired:child.kill();return child.wait(),False,None
         if probation and not confirmed and time.monotonic()-start>=30:
             # A process surviving alone is insufficient; require its fresh init marker.
             marker=ota.read_json(health,{})
@@ -42,13 +44,21 @@ def run_backend(runtime, probation=False):
                 child.terminate()
                 try:child.wait(timeout=45)
                 except subprocess.TimeoutExpired:child.kill();child.wait()
-                return 1,False
+                return 1,False,None
             ota.PENDING.unlink(missing_ok=True)
             confirmed=True
             LOG.info("New release survived startup probation.")
+        staged=bridge.poll(probation and not confirmed)
+        if staged and not stopping:
+            # Backend has already received the calculator's restart acknowledgement.
+            # Stop it before changing the runtime symlink.
+            child.terminate()
+            try:child.wait(timeout=45)
+            except subprocess.TimeoutExpired:child.kill();child.wait()
+            return 0,confirmed,staged
         time.sleep(.25)
     code=child.returncode
-    return code,confirmed
+    return code,confirmed,None
 
 
 def main():
@@ -69,13 +79,28 @@ def main():
         ota.recover_pending()
         new=None
     if stopping:return 0
-    code,confirmed=run_backend(ota.CURRENT.resolve(),bool(new))
-    if stopping:return 0
-    if new and not confirmed:
-        LOG.warning("New runtime stopped during probation; rolling back.")
-        ota.recover_pending()
-        code,_=run_backend(old,False)
-    return code if code>=0 else 1
+    while not stopping:
+        code,confirmed,staged=run_backend(ota.CURRENT.resolve(),bool(new))
+        if stopping:return 0
+        if new and not confirmed:
+            LOG.warning("New runtime stopped during probation; rolling back.")
+            ota.recover_pending()
+            new=None
+            continue
+        if staged:
+            old=ota.CURRENT.resolve()
+            try:
+                ota.mark_pending(old,staged)
+                ota.activate(staged)
+                new=staged
+                LOG.info("Activated signed manual update %s; probation started.",ota.current_version(staged))
+            except Exception:
+                LOG.exception("Manual activation failed; recovering previous runtime.")
+                ota.recover_pending()
+                new=None
+            continue
+        return code if code>=0 else 1
+    return 0
 
 if __name__=="__main__":
     sys.exit(main())

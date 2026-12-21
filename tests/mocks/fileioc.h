@@ -10,3 +10,6 @@ int ti_IsArchived(uint8_t);
 int ti_SetArchiveStatus(uint8_t,uint8_t);
 int ti_Delete(const char *);
 int ti_DeleteVar(const char *,uint8_t);
+
+int ti_Resize(size_t,uint8_t);
+int ti_Rewind(uint8_t);

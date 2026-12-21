@@ -14,7 +14,8 @@ from unittest.mock import patch,MagicMock
 
 import serial
 from PIL import Image
-from pi84 import camera, groq, native_usb as native, preferences as pref, protocol as p
+from pi84 import camera, groq, native_usb as native, preferences as pref, protocol as p, __version__
+from pi84.release_format import version_number
 from pi84.history import History, PAGE_SIZE
 from pi84.config import Config
 from pi84.service import Session
@@ -182,7 +183,7 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(link.data[("GRAPHX",21)],b"existing shared library")
         self.assertEqual(link.writes[-1],"PI84")
         self.assertIn("P84A",link.writes)
-        self.assertEqual(native.valid_marker(link.data[("P84MA",21)][2:],link.data[("P84A",6)][2:]),0x300)
+        self.assertEqual(native.valid_marker(link.data[("P84MA",21)][2:],link.data[("P84A",6)][2:]),version_number(__version__))
         link.writes.clear()
         native.sync(link,ROOT/"pi",lambda *_:None)
         self.assertEqual(link.writes,[])
@@ -190,7 +191,7 @@ class NativeTests(unittest.TestCase):
         link.data[("P84MA",21)]=b"broken"
         native.sync(link,ROOT/"pi",lambda *_:None)
         self.assertEqual(link.writes,["P84B","P84MB"])
-        self.assertEqual(native.valid_marker(link.data[("P84MB",21)][2:],link.data[("P84B",6)][2:]),0x300)
+        self.assertEqual(native.valid_marker(link.data[("P84MB",21)][2:],link.data[("P84B",6)][2:]),version_number(__version__))
         # A write failure before the marker keeps the previous valid slot.
         link.data[("P84MB",21)]=b"broken"
         link.writes.clear()

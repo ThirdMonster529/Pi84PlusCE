@@ -1,4 +1,4 @@
-# Pi84 signed over-the-air updates (v0.3.0)
+# Pi84 signed over-the-air updates (v0.3.1)
 
 ## What happens automatically
 
@@ -7,14 +7,14 @@
 3. The bootstrap validates archive member paths, program files and Python syntax, runs an offline self-test, and stages the release in a new version directory. It does not overwrite the running code. It switches the current-release symlink atomically and starts the new backend.
 4. Previous Pi versions stay on disk. If the new backend fails its startup probation (30 seconds plus a fresh initialization marker from its PID), the bootstrap restores the previous version and records the failed version. If the Pi loses power during probation, the next startup rolls back. A process that survives initialization can still have functional bugs; this is not a full functional health check.
 5. When a calculator running an OTA-capable Pi84 slot connects, it checks the Pi for a newer calculator build. The Pi only offers the calculator payload belonging to its current release after the probation window.
-6. The calculator downloads the payload to its *inactive* protected program slot. It verifies each frame, byte offset, total length, CRC32, native-program token and readback. The active program remains unchanged. After disconnecting USB and ending GraphX, it archives the new program, writes its version/checksum marker, and attempts to launch the fixed PI84 launcher again.
-7. The fixed launcher selects the newest valid A/B slot. The other slot remains for recovery. If automatic relaunch does not work on your OS/shell, reopen PI84 manually.
+6. The calculator reserves storage for its *inactive* protected program slot, then acknowledges each chunk after writing. It verifies each frame, byte offset, total length, CRC32, native-program token and readback. The Pi authorizes commit only after the calculator reports verification. After closing USB and GraphX, it archives the new program, verifies archive/readback, writes and validates its version/checksum marker, and launches that verified slot directly. A small RAM AppVar P84UR records commit intent/result for the next connection.
+7. A new calculator app reports its compiled version and slot and any installation receipt on reconnect. The Pi records running_confirmed only when the expected version and slot report. If the calculator cannot launch automatically, reopen PI84 or the verified target slot manually; if it cannot install, open the previous slot to report the failure. The fixed launcher chooses the newest valid A/B slot and retains a recovery option.
 
 The GitHub repository is not itself trusted to run code. The private signing key determines which code your Pi accepts. The calculator trusts the physically connected Pi and uses CRC32 for integrity, not a separate signature verifier. Pi84 never updates the calculator's OS or Cesium. Running-app serial OTA does not update CE libraries or the fixed launcher; optional native sync can install missing libraries and replace its managed launcher after slot verification. It does not update the stable Pi bootstrap itself. If a future release requires a new bootstrap or calculator launcher, that is a separate manual upgrade.
 
 ## Initial installation (one time)
 
-Use the v0.3.0 package, not the earlier v0.1.0 build. On the calculator transfer **clibs.8xg**, the new **PI84.8xp launcher**, and **P84A.8xp initial app**. Do NOT need to transfer P84B initially; the OTA mechanism will create it. Both P84A and P84B are included for release building. Launch PI84 from Cesium or CEAshell. OS 5.2.2 supports native programs; you already have the relevant shells. The new PI84 file replaces the old direct chat application. Back up your calculator first.
+Use the v0.3.1 package, not the earlier v0.1.0 build. On the calculator transfer **clibs.8xg**, the new **PI84.8xp launcher**, and **P84A.8xp initial app**. Do NOT need to transfer P84B initially; the OTA mechanism will create it. Both P84A and P84B are included for release building. Launch PI84 from Cesium or CEAshell. OS 5.2.2 supports native programs; you already have the relevant shells. The new PI84 file replaces the old direct chat application. Back up your calculator first.
 
 Install the Pi side using the README. Wi-Fi/API settings remain in /var/lib/pi84 and NetworkManager profiles; the old runtime is not overwritten.
 
@@ -48,7 +48,7 @@ This configures the repository and pins the public key in root-only settings. OT
 When changing Pi84:
 
 1. Edit source files as usual.
-2. Increment the version string in `pi/pi84/__init__.py` — e.g. change 0.3.0 to 0.3.1. Use numeric major.minor.patch with each component <= 255.
+2. Increment the version string in `pi/pi84/__init__.py` — e.g. change 0.3.1 to 0.3.2. Use numeric major.minor.patch with each component <= 255.
 3. Build both calculator slots and the matching Pi runtime with CEdev v15.0 available on PATH:
 
    ```bash
@@ -63,7 +63,7 @@ When changing Pi84:
    python3 tools/sign_release.py /path/to/pi84-private.pem
    ```
 
-5. Create a GitHub **Release**, not just a Git commit, with a tag that matches the version exactly (e.g. **v0.3.1**). Upload all three files generated in the `publish/` folder as release assets:
+5. Create a GitHub **Release**, not just a Git commit, with a tag that matches the version exactly (e.g. **v0.3.2**). Upload all three files generated in the `publish/` folder as release assets:
 
    - pi84-manifest.json
    - pi84-manifest.sig
@@ -77,11 +77,11 @@ When changing Pi84:
    sudo systemctl restart pi84
    ```
 
-   The backend checks GitHub once during service startup. If Wi-Fi is unavailable at that time it skips OTA; after initial captive-portal provisioning, restart or reboot to check again. No periodic Internet polling is implemented.
+   The bootstrap checks GitHub once during service startup. If Wi-Fi is unavailable it skips OTA. On v0.3.1, the updated bootstrap also accepts a manual check from the running calculator when its local version is current. No periodic Internet polling is implemented.
 
-7. Connect/open the existing calculator app (or leave it open through Pi startup). When the backend is online, it automatically checks for the newer slot; **MODE → Check calculator update** also requests the currently installed Pi release manually. The app downloads and switches to the update when idle in chat.
+7. Connect/open the existing calculator app (or leave it open through Pi startup). When the backend is online, it automatically checks for the newer slot; **MODE → Check calculator update** first compares against the installed Pi release; if current, it checks GitHub immediately. The Pi bootstrap stages only an authenticated release, waits for the calculator restart acknowledgement, stops the backend, activates the staged version and starts probation. The calculator waits for the new local version and retries after probation. This requires the v0.3.1 bootstrap and calculator code, not just a newer runtime from GitHub.
 
-The package ships an unsigned initial runtime archive for v0.3.0. You can practice signing it without changing the existing installation, but the devices will not reinstall the same version. To exercise a real update, first build **v0.3.1** and publish it.
+The package ships an unsigned local runtime archive for v0.3.1. You can practice signing it without changing an existing installation, but the devices will not reinstall the same version. To test the repaired receiver-paced transfer, first install v0.3.1 on the Pi and calculator, then build and sign a controlled **v0.3.2** release and publish it. Do not push a release or sign with a new untrusted key just to test.
 
 ## Recovery and diagnostics
 
@@ -127,7 +127,7 @@ rpicam-hello --list-cameras
 
 Do not install a sensor-specific overlay until the sensor is identified. The initial output remains at 1920x1080 for resource use on an original Zero W, configurable after hardware testing.
 
-## v0.3.0 native USB sync (optional)
+## Native USB sync (optional, retained from v0.3.0)
 
 See README.md for the native/install.sh and --probe / --sync / --enable-auto steps.
 The helper uses normal TI USB transfer mode while the calculator is at its home screen.
@@ -138,3 +138,43 @@ it stops rather than retrying writes. The helper remains a local installation, a
 its auto-write setting is OFF by default. Do not enable it until a real read-only
 probe and controlled manual sync have passed on your calculator. No TI OS changes
 or remote program execution are performed. Existing serial OTA works without this helper.
+
+
+## v0.3.1 troubleshooting and migration
+
+The earlier updater did not get per-chunk acknowledgements and logged only CDC
+port connections/disconnections. That is insufficient to diagnose the exact
+failure on physical hardware. v0.3.1 slows the legacy transfer and introduces a
+negotiated receiver-paced protocol. A v0.3.0 calculator cannot acknowledge chunks
+until the newer calculator code is running. Install the local v0.3.1 Pi package
+with --upgrade once to update the root-owned bootstrap; use manual calculator
+transfer if the older calculator updater cannot complete.
+
+Inspect the root-only status journal (never includes Groq/Wi-Fi secrets):
+
+    cd /opt/pi84-current
+    sudo python3 -m pi84 --update-status
+    sudo journalctl -fu pi84
+
+Typical states:
+- transferring: transfer started (not installed).
+- transfer_failed: rejected header/write/offset, cancellation, timeout, or disconnect.
+- sent_unconfirmed: legacy payload sent; no installation proof yet.
+- awaiting_install: receiver verified the complete program; flash commit not confirmed.
+- installed_not_running: archived marker receipt received, but the old app is still running.
+- commit_unconfirmed: intent receipt found; final flash result unavailable.
+- program_archive_failed / metadata_write_failed / metadata_verify_failed / readback_failed / launch_failed: explicit calculator receipt.
+- not_confirmed: different running slot/version reported after transfer.
+- running_confirmed: expected new version and slot reported after reconnect.
+
+The receipt may disappear on calculator RAM reset. The Pi can still confirm the
+new version when it runs. The previous verified slot is not erased by a failed
+inactive-slot installation. If the new slot cannot launch, the OS message
+shows the return code and stays visible until a key press. Back up and use
+Cesium to launch the previous known-good slot. Do not repeatedly trigger an
+update if it reports a storage problem; check free RAM/archive and the error.
+The old standalone launcher and old clients cannot emit the new receipt.
+
+GitHub OTA must still be configured with the public key and signed release
+assets. No private key or unsigned trust bypass is bundled. The manually
+installed bootstrap is not self-updated from a runtime archive.

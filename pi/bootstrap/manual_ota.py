@@ -1,0 +1,74 @@
+"""Stable bootstrap owns signed staging and activation; runtime only requests it."""
+import logging
+import re
+import time
+from pathlib import Path
+import ota
+
+LOG = logging.getLogger("pi84.ota")
+DIRECTORY = Path("/run/pi84/ota-bridge")
+
+
+class ManualOTA:
+    def __init__(self, runtime, directory=DIRECTORY):
+        self.runtime = Path(runtime)
+        self.directory = Path(directory)
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.request = self.directory / "request.json"
+        self.response = self.directory / "response.json"
+        self.request.unlink(missing_ok=True)
+        self.response.unlink(missing_ok=True)
+        self.seen = None
+        self.staged = None
+        self.staged_at = 0
+
+    def reply(self, token, state):
+        ota.atomic_json(self.response, {"id": token, "state": state})
+
+    def poll(self, probation=False):
+        req = ota.read_json(self.request, {})
+        if not isinstance(req, dict):
+            return None
+        token, action = req.get("id"), req.get("action")
+        if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{32}", token) or action not in ("check", "apply"):
+            return None
+        if (token, action) == self.seen:
+            return None
+        self.seen = (token, action)
+        if action == "apply":
+            if (not probation and self.staged and self.staged[0] == token and
+                    time.monotonic()-self.staged_at < 90):
+                staged = self.staged[1]
+                self.staged = None
+                LOG.info("Calculator approved restart for signed release %s", ota.current_version(staged))
+                return staged
+            self.reply(token, "error")
+            return None
+        self.staged = None
+        if probation:
+            self.reply(token, "busy")
+            return None
+        cfg = ota.read_json(ota.CONFIG)
+        if not cfg or not ota.PUBLIC.is_file():
+            LOG.info("Manual GitHub check: OTA signing not configured")
+            self.reply(token, "disabled")
+            return None
+        try:
+            if not ota.wifi_available(wait=1):
+                self.reply(token, "offline")
+                return None
+            LOG.info("Calculator requested GitHub update check")
+            new = ota.stage(cfg["repo"], ota.PUBLIC, self.runtime, ota.RELEASES, ota.FAILED)
+            if new is None:
+                failed=ota.read_json(ota.FAILED,{})
+                blocked=(isinstance(failed,dict) and failed.get("version") and
+                         ota.version_number(failed["version"])>ota.version_number(ota.current_version(self.runtime)))
+                self.reply(token, "blocked" if blocked else "current")
+            else:
+                self.staged = (token, new)
+                self.staged_at = time.monotonic()
+                self.reply(token, "ready")
+        except Exception as exc:
+            LOG.warning("Manual GitHub update check failed: %s", type(exc).__name__)
+            self.reply(token, "error")
+        return None

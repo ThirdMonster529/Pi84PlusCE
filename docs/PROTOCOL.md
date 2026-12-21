@@ -91,3 +91,56 @@ Modern capability is announced by PREF_STATE after HELLO. Legacy clients may ign
 Defaults and enums: model 0 GPT-OSS, 1 Qwen, 2 custom (display-only); effort 0 none, 1 low, 2 medium, 3 high; length 0 concise, 1 balanced, 2 detailed. Supported caps 512, 1024, 1536, 2048, 3072, 4096. Usage flags: bit 0 last call exact, bit 1 both rolling-window totals exact. All numeric types are unsigned little endian.
 
 List pages contain at most six conversations; history pages at most six display parts, with each part bounded to 2800 characters. A long response may have multiple parts with the same message ID. Current history and subsequent successful replies are stored only for modern clients; older clients continue to use ephemeral context. SAVED_PHOTO uses PREVIEW_BEGIN/DATA/PREVIEW_END without setting a new attachment. LIVE_FRAME uses PREVIEW_BEGIN/DATA/LIVE_END. CAPTURE stops live preview before obtaining a still image. Both still and live preview are bounded and offset checked. Preference/usage/list/page commands are terminated by DONE or ERROR.
+
+## v0.3.1 reliable calculator OTA and manual GitHub bridge
+
+The frame format is unchanged. A v0.3.1 Pi responds to HELLO with UPDATE_CAPS
+(150), ID 0, payload byte 1. Old clients ignore it; new clients fall back to
+the five-byte UPDATE_CHECK if it is absent. No protocol version reset is required.
+
+| Kind | Name | Payload |
+|---:|---|---|
+| 22 | UPDATE_ACK | active request ID; phase byte + LE u16 offset, or phase 3 + ASCII rejection reason |
+| 23 | UPDATE_REPORT | ID 0; running slot u8, version u32, receipt code u8, target slot u8, target version u32 |
+| 150 | UPDATE_CAPS | ID 0, byte 1 |
+| 151 | UPDATE_READY | Empty; receiver has verified payload and Pi has recorded it; calculator may commit |
+| 152 | UPDATE_REPORT_OK | ID 0; empty |
+| 153 | UPDATE_PROGRESS | ASCII status text |
+
+An extended UPDATE_CHECK (9) consists of the old five bytes plus a flag byte:
+1 = receiver-paced automatic/local check; 3 = receiver-paced manual check.
+If a local newer version exists, that is sent first. Otherwise a manual check
+requests the signed release check through the stable bootstrap. UPDATE_NONE
+contains WAIT during probation, RESTART when a new Pi release has been staged
+and verified, or a human-readable result (empty for an automatic no-update).
+
+Acknowledged protocol sequence:
+1. Pi sends UPDATE_BEGIN (136) with unchanged 11-byte header.
+2. Calculator allocates inactive slot's complete size, sends ACK phase 0 offset 0.
+3. Pi sends exactly one UPDATE_DATA (137), maximum 512 program bytes plus
+   offset. Calculator sends ACK phase 1 with cumulative byte count after write.
+   Repeat only after receiving the exact expected ACK.
+4. Pi sends UPDATE_END (138). Calculator verifies count, CRC32 and readback;
+   sends ACK phase 2 with total byte count.
+5. Pi persists awaiting_install and sends UPDATE_READY (151). Calculator exits
+   the USB/GraphX context, archives the program, verifies marker and tries to
+   launch the target slot directly. Any rejection before commit sends phase 3.
+6. After reconnect the running calculator reports the compiled version and
+   slot plus optional P84UR diagnostic receipt. The Pi records running_confirmed
+   for the expected target only. It acknowledges UPDATE_REPORT with 152.
+   Receipt codes 0 no receipt; 1 committing; 2 committed; 3 readback failure;
+   4 program archive failure; 5 metadata write failure; 6 metadata verification
+   failure; 7 launch failure. Receipt target fields are zero for code 0.
+   P84UR is RAM-only and is not an authoritative slot marker.
+7. Manual remote restart uses UPDATE_NONE payload RESTART, then ACK phase 4
+   offset 0. The backend requests activation through the local root-owned
+   bootstrap bridge. The bootstrap stops the old process before changing the
+   symlink; the existing 30-second startup probation/rollback applies.
+
+ACK waits are bounded: 12 seconds per step and 95 seconds for transfer.
+A wrong offset, missing ACK, CANCEL or link loss stops rather than replaying
+a possibly already-written chunk. The next manual attempt begins again.
+For legacy clients the Pi paces 256-byte chunks at 25 ms plus a short initial
+delay; it cannot know their internal write/archive success, so those transfers
+remain unconfirmed until a later version report or version check. No automatic
+native USB write is allowed to compete with a recent serial install.

@@ -1,26 +1,47 @@
-# Pi84 v0.3.0 release validation
+# Pi84 v0.3.1 OTA repair validation
 
 ## Passed on development host
 
-- CE C/C++ Toolchain v15.0 built both protected native applications (P84A/P84B) and the fixed PI84 launcher, actual TI .8xp files. The final link fits the calculator's static-memory allocation. Upstream assembly .note.GNU-stack warnings do not prevent linking.
-- All **33 automated tests passed**, including all 22 v0.2.2 regressions and 11 new tests spanning:
-  - preference defaults, limits, legacy settings preservation and migration;
-  - persistent conversation history, private database mode, rename/delete, saved photo, edit branch and pagination of long replies;
-  - per-model rolling usage and persistent cooldown;
-  - mocked Groq stream settings and usage, no photo API call for text-only GPT, 429 Retry-After handling;
-  - WPA2/RSN+CCMP hotspot configuration generation;
-  - signed runtime native-asset integrity and native sync plan (unrelated variables, existing shared libraries, inactive slot verification, interrupted write and commit sequencing);
-  - full simulated USB/pyserial PTY session with settings, live frames, stills, saved photo review, editing, conversation list/delete and cooldown without repeated API requests.
-- Earlier regression suite includes real OpenSSL Ed25519 signature validation, tampered archive rejection, traversal/symlink protection, version/downgrade safeguards, staging and rollback, slot checksum/metadata simulation and actual compiled calculator payload transfer over PTY.
-- Native USB helper compiled and linked on Linux x86_64 with the Debian Bookworm TiLP development and runtime libraries. Running the read-only list command with no TI-84 Plus CE attached safely returned failure; no device was written.
-- Bundled runtime offline self-test, Python syntax, shell syntax and release ZIP integrity checked.
+- CE C/C++ Toolchain v15.0 compiled actual P84A, P84B and PI84 .8xp files.
+  Both payloads fit the linker static-memory allocation and the bounded release
+  format. Upstream assembly .note.GNU-stack warnings do not prevent linking.
+- **46 host tests passed**: all 33 v0.3.0 regressions plus 13 OTA repair tests.
+  They include:
+  - Complete receiver-paced transfer of the actual compiled calculator payload
+    over a Linux PTY with actual C slot storage functions compiled against the
+    host mock fileioc. No data before begin ACK; every chunk offset and byte
+    count checked; final readback; no commit permission before verification;
+    new slot version and receipt reported over a fresh connection.
+  - Missing/wrong ACK, write rejection, mid-transfer disconnect, preallocation
+    failure, archive failure and metadata failure. Active slot remains intact;
+    no running success is claimed for failure.
+  - Legacy version confirmation, manual vs automatic checks, remote restart
+    only after the calculator acknowledges, request-ID validation, refusing
+    activation during probation, and manual activation followed by simulated
+    probation failure rolling back to previous runtime.
+  - Existing real OpenSSL signing/verification tests, archive tamper rejection,
+    traversal and symlink protection, signed staging and failed-version rollback.
+  - Existing chat, live camera (simulated), saved conversation, edit branch,
+    settings, quota handling, WPA2 configuration and native USB plan tests.
+- Runtime offline self-test, Python/shell syntax, nested archive consistency,
+  and delivery ZIP integrity checked.
 
-## Not tested on target hardware
+## Not physically tested
 
-- Native TI USB transfer to a real calculator (including exact model detection, reading and writing archived files, and TiLP transfer/readback behavior on OS 5.2.2); leave auto native USB writes OFF until the probe and a controlled manual sync have succeeded.
-- Real calculator screen/UI performance, key presses, launcher handoff, actual free RAM, protected program writes, archive GC, and recovery after interrupted writes on the TI OS.
-- Real Pi Zero W ARMv6 installation, actual iPhone/Windows captive portal compatibility, physical camera/focus, live preview frame rate and sustained USB throughput.
-- Real Groq requests using the user's API key, provider quotas and model availability, actual GitHub startup downloads and rollback on a physical Pi.
-- No claim of measured boot speed, battery life or camera FPS.
+The prior log did not contain calculator-side write/archive diagnostics; the
+exact original hardware failure is unconfirmed. The new flow fixes observed
+protocol and observability weaknesses, not a proven physical root cause.
 
-Passing host tests does not prove physical compatibility. Back up first, use the regular serial upgrade path, and test the new features one at a time. No credentials or signing private key are bundled.
+The physical TI-84 Plus CE (OS 5.2.2), archive garbage collection, fileioc
+allocation, real USB transport/re-enumeration, Cesium/CEAshell relaunch and
+actual free RAM still need hardware testing. A host mock does not establish
+hardware compatibility. Real Pi Zero W installation, Wi-Fi/iPhone portal,
+camera/focus, Groq requests and actual signed GitHub deployment also remain
+hardware/account-dependent. Native USB helper is retained from v0.3.0; it was
+compiled/linked against Bookworm TiLP libraries in the previous release but
+has not been tested with a physical calculator. Native auto writes remain
+opt-in. No credentials/private signing keys are included.
+
+To test: back up the calculator, locally upgrade Pi bootstrap/runtime to v0.3.1,
+get v0.3.1 running on the calculator (manual sideload once if legacy OTA fails),
+then publish a controlled higher signed version and watch the real logs.

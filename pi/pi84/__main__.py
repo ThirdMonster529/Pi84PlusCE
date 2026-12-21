@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--config", default="/var/lib/pi84/config.json")
     parser.add_argument("--self-test", action="store_true", help="Validate runtime and bundled calculator files without networking")
     parser.add_argument("--print-setup", action="store_true", help="Show local setup Wi-Fi credentials and exit")
+    parser.add_argument("--update-status", action="store_true", help="Show last calculator update and running version")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if args.self_test:
@@ -35,6 +36,19 @@ def main():
         assert {row[0] for row in entries(base64.b64decode(CLIBS))}==set(LIBS)
         assert decode(WIRE.pack(0,1,1024,1))==DEFAULT
         print("Pi84 runtime self-test OK:",__version__)
+        return
+    if args.update_status:
+        from .calc_ota import read_json
+        from . import __version__
+        folder=Path(args.config).parent
+        state=read_json(folder/"calculator-ota.json", {})
+        ota=read_json(folder/"ota.json", {})
+        repo=ota.get("repo") if isinstance(ota,dict) else None
+        print(json.dumps({"pi_version":__version__,
+                          "github_ota":{"configured":bool(repo and (folder/"ota-public.pem").is_file()),
+                                        "repository":repo,
+                                        "manual_bridge_installed":Path("/opt/pi84-bootstrap/manual_ota.py").is_file()},
+                          "calculator":state},indent=2))
         return
     cfg = Config(args.config)
     if args.print_setup:
