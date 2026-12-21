@@ -2,6 +2,6 @@
 #ifndef PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_DATE "2026-12-21"
-#define PI84_PREVIOUS_VERSION "0.4.0"
-#define PI84_RELEASE_CHANGES "- Local dashboard login now accepts a six-digit PIN. Fixed rejected forms from browsers that omit the Origin header; CSRF and HTTPS remain enforced. Five incorrect PIN attempts close access.\n\n- OTA verification uses faster CRC32, dedicated progress text, extended acknowledgement windows and heartbeats for compatible older calculator clients.\n\n- Manual update checks prefer the newest signed Pi release even when the calculator is behind. Verified inactive slots can be launched with ENTER instead of rewriting them. Existing conversations, keys and previous slot remain intact.\n\n- User guide and Latest update reflect the new PIN and update flow."
+#define PI84_PREVIOUS_VERSION "0.4.1"
+#define PI84_RELEASE_CHANGES "- Dedicated lightweight P84UPD updater exits the chat app before allocating the incoming calculator program, reducing RAM usage.\n\n- Animated progress shows actual received bytes, checksum verification, installation and reconnect stages. RAM is checked before modifying the inactive slot; the working slot is preserved.\n\n- Manual and automatic update checks use the standalone updater. New installations and existing calculators need P84UPD.8xp once. Older versions can start P84UPD directly from the program shell.\n\n- User guide and Latest update explain the new update procedure and recovery."
 #endif

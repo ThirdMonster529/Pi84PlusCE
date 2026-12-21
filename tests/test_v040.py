@@ -148,7 +148,7 @@ class WifiTests(unittest.TestCase):
 class NativeToolsTests(unittest.TestCase):
     def test_real_wire_search_favorites_gallery_and_switch(self):
         with tempfile.TemporaryDirectory() as d,PTY(d) as link:
-            self.assertEqual(link.receive(p.FEATURES,0).payload,b"\x0f")
+            self.assertEqual(link.receive(p.FEATURES,0).payload,b"\x1f")
             self.assertEqual(link.receive(p.PROVIDER_STATE,0).payload[0],0)
             link.send(p.CHAT_CURRENT,1);link.receive(p.DONE,1)
             s=link.session;chat=s.chat;s.store.append(chat,"locate needle","answer",b"jpeg")

@@ -36,8 +36,8 @@ to inspect the built programs, runtime, hash manifest and release notes.
    compilation/tests. Review the deployment request before approving.
 3. The job compares against Latest and rejects an existing tag or
    non-newer version; checks the artifact hash and version; signs the
-   tested manifest; creates a draft release; verifies that all seven
-   assets are present; publishes it as Latest. The GitHub description is
+   tested manifest; creates a draft release; verifies that all eight
+   assets (including P84UPD.8xp) are present; publishes it as Latest. The GitHub description is
    the short paragraph from docs/RELEASE-SUMMARY.md.
 4. The Pi checks a signed Latest at startup or when the calculator
    requests an update. Confirm both versions with

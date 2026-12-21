@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the two calculator slots, fixed launcher and runtime archive."""
+"""Build the two calculator slots, fixed launcher, standalone updater and runtime archive."""
 import importlib.util
 import base64
 import json
@@ -48,6 +48,7 @@ def main():
         '#ifndef PI84_SLOT\n#define PI84_SLOT 0\n#endif\n#endif\n')
     RELEASE.mkdir(exist_ok=True)
     (PI/"calculator").mkdir(exist_ok=True)
+    slot_records=[]
     for i,name in enumerate(("P84A","P84B")):
         subprocess.run(["make","clean"],cwd=CALC,check=True)
         subprocess.run(["make","-j2",f"NAME={name}",f"PI84_SLOT={i}"],cwd=CALC,check=True)
@@ -55,15 +56,34 @@ def main():
         raw=fmt.ti_payload(file.read_bytes(),i)
         shutil.copyfile(file,RELEASE/file.name)
         shutil.copyfile(file,PI/"calculator"/file.name)
+        slot_records.append(f"    {{0x{value:06x}UL,{len(raw)},0x{zlib.crc32(raw)&0xffffffff:08x}UL}},")
         if i==0:
             (CALC/"launcher/src/initial.h").write_text(
                 f"#define INITIAL_VERSION 0x{value:06x}UL\n#define INITIAL_SIZE {len(raw)}\n#define INITIAL_CRC 0x{zlib.crc32(raw)&0xffffffff:08x}UL\n")
+    (CALC/"updater/src/current_slots.h").write_text(
+        "/* Generated from the matching calculator payloads. */\n"
+        "static const slot_record current_slots[2]={\n"+"\n".join(slot_records)+"\n};\n")
+    subprocess.run(["make","clean"],cwd=CALC/"updater",check=True)
+    subprocess.run(["make","-j2"],cwd=CALC/"updater",check=True)
+    updater=CALC/"updater/bin/P84UPD.8xp"
+    if updater.stat().st_size>20000:
+        raise ValueError("Standalone updater exceeds its 20 KB transfer budget.")
+    # Enforce both transfer and uncompressed executable/static-data budgets.
+    toolchain=Path(subprocess.check_output(["cedev-config","--prefix"],text=True).strip())
+    size=subprocess.check_output([str(toolchain/"binutils/bin/z80-none-elf-size"),
+                                  str(updater.with_suffix(".obj"))],text=True).splitlines()[1].split()
+    code,data,bss=map(int,size[:3])
+    if code+data>32768 or bss>12288:
+        raise ValueError("Standalone updater exceeds 32 KiB program / 12 KiB static RAM budgets.")
+    print(f"Updater size: {code+data} bytes code/data, {bss} bytes static RAM")
+    shutil.copyfile(updater,RELEASE/updater.name)
     subprocess.run(["make","clean"],cwd=CALC/"launcher",check=True)
     subprocess.run(["make","-j2"],cwd=CALC/"launcher",check=True)
     shutil.copyfile(CALC/"launcher/bin/PI84.8xp",RELEASE/"PI84.8xp")
     (PI/"pi84/native_assets.py").write_text(
         "# Generated from the matching release; included in signed runtime.\n"
         "LAUNCHER = "+repr(base64.b64encode((RELEASE/"PI84.8xp").read_bytes()).decode("ascii"))+"\n"
+        "UPDATER = "+repr(base64.b64encode((RELEASE/"P84UPD.8xp").read_bytes()).decode("ascii"))+"\n"
         "CLIBS = "+repr(base64.b64encode((RELEASE/"clibs.8xg").read_bytes()).decode("ascii"))+"\n")
     shutil.copyfile(PI/"pi84/release_format.py",PI/"bootstrap/release_format.py")
     with tarfile.open(RELEASE/fmt.ASSET,"w:gz") as tar:
@@ -71,6 +91,6 @@ def main():
             tar.add(f,arcname=f.relative_to(PI).as_posix(),recursive=False)
     with tempfile.TemporaryDirectory() as destination:
         fmt.extract_runtime((RELEASE/fmt.ASSET).read_bytes(),destination,version)
-    print("Built calculator slots, launcher and OTA runtime",version)
+    print("Built calculator slots, launcher, updater and OTA runtime",version)
 
 if __name__=="__main__":main()

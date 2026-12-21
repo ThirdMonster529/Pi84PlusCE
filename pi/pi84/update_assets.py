@@ -10,7 +10,7 @@ PENDING=Path("/var/lib/pi84/ota-pending.json")
 
 
 def get_update(payload, root=None):
-    if len(payload) not in (5,6) or payload[0] not in (0,1) or (len(payload)==6 and payload[5] not in (1,3)):
+    if len(payload) not in (5,6) or payload[0] not in (0,1) or (len(payload)==6 and payload[5] not in (1,3,5,7)):
         raise ValueError("Invalid calculator update request.")
     running=struct.unpack_from("<I",payload,1)[0]
     if not 0<running<=0xffffff:

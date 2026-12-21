@@ -112,14 +112,14 @@ class Link:
 
 
 def sync(link, root, report=print):
-    from .native_assets import LAUNCHER, CLIBS
+    from .native_assets import LAUNCHER, CLIBS, UPDATER
     root=Path(root)
     want=version_number((root/"VERSION").read_text().strip())
     launcher=base64.b64decode(LAUNCHER)
     libs=base64.b64decode(CLIBS)
     slots=[(root/"calculator"/f"P84{x}.8xp").read_bytes() for x in "AB"]
     existing=link.list()
-    types={"PI84":6,"P84A":6,"P84B":6,"P84MA":21,"P84MB":21,**{name:21 for name in LIBS}}
+    types={"PI84":6,"P84UPD":6,"P84A":6,"P84B":6,"P84MA":21,"P84MB":21,**{name:21 for name in LIBS}}
     if any(name in types and types[name]!=typ for name,typ in existing):
         raise RuntimeError("Name collision with a non-Pi84 variable. Resolve manually.")
     # Never overwrite shared C libraries. Fill missing ones from the signed bundle.
@@ -130,6 +130,14 @@ def sync(link, root, report=print):
             report("Installed library "+name)
         elif existing[(name,typ)]!=len(data):
             report("Preserved existing library "+name+"; verify compatibility if needed.")
+    # Install a missing helper from the signed runtime, without replacing a
+    # working updater or touching the chat slots.
+    updater=base64.b64decode(UPDATER)
+    row=list(entries(updater))
+    if len(row)!=1 or row[0][:2]!=("P84UPD",6):raise ValueError("Invalid updater.")
+    if ("P84UPD",6) not in existing:
+        link.send(updater)
+        report("Installed and verified P84UPD updater")
     old=[]
     for x in "AB":
         name,meta="P84"+x,"P84M"+x

@@ -1,4 +1,10 @@
-# Pi84 signed over-the-air updates (v0.4.0)
+# Pi84 signed over-the-air updates (v0.4.2)
+
+## Dedicated updater (v0.4.2)
+
+Existing calculators running v0.3.1–v0.4.1 need a one-time transfer of P84UPD.8xp from the signed release, using TI Connect CE (or the existing opt-in native USB sync). The older chat app may not have sufficient RAM to receive v0.4.2 itself. Do not remove your old slots or their markers. Back up your calculator, exit Pi84, connect it to the computer to transfer P84UPD, reconnect the Pi and run P84UPD in Cesium/CEAshell. It checks the local Pi and signed GitHub release. If no known slot can be identified, choose the working slot and its actual version, then confirm twice; the selected source is never overwritten. Hold ALPHA when opening the standalone updater to override the source selection explicitly.
+
+Starting with v0.4.2, the chat app sends a probe-only request (feature bit 0x10, update-check flags 5) to detect a new calculator program. A newer local payload triggers a one-shot handoff and the app exits before allocating the download; manual checks open the updater directly. The helper uses the existing acknowledged transfer protocol (flags 1 or 3), verifies CRC/readback and archives only the inactive A/B slot after USB teardown. Its animated bar is based on bytes written, not a timer. The Pi's signed runtime and stable bootstrap format remain unchanged, with P84UPD embedded in native_assets.py. Native sync installs a missing updater but preserves an existing one. Do not remove P84UPD between upgrades. If the helper cannot be launched or does not have sufficient RAM, back up and free calculator RAM/Archive or use a manual transfer to a known inactive slot; do not delete the only working program.
 
 ## What happens automatically
 
@@ -14,7 +20,7 @@ The GitHub repository is not itself trusted to run code. The private signing key
 
 ## Initial installation (one time)
 
-Use the v0.4.0 package, not the earlier v0.1.0 build. On the calculator transfer **clibs.8xg**, the new **PI84.8xp launcher**, and **P84A.8xp initial app**. Do NOT need to transfer P84B initially; the OTA mechanism will create it. Both P84A and P84B are included for release building. Launch PI84 from Cesium or CEAshell. OS 5.2.2 supports native programs; you already have the relevant shells. The new PI84 file replaces the old direct chat application. Back up your calculator first.
+Use the v0.4.2 package, not the earlier v0.1.0 build. On the calculator transfer **clibs.8xg**, the new **PI84.8xp launcher**, **P84A.8xp initial app**, and **P84UPD.8xp standalone updater**. Do NOT need to transfer P84B initially; the OTA mechanism will create it. Both P84A and P84B are included for release building. Launch PI84 from Cesium or CEAshell. OS 5.2.2 supports native programs; you already have the relevant shells. The new PI84 file replaces the old direct chat application. Back up your calculator first.
 
 Install the Pi side using the README. Wi-Fi/API settings remain in /var/lib/pi84 and NetworkManager profiles; the old runtime is not overwritten.
 
@@ -57,7 +63,7 @@ When changing Pi84:
    python3 tools/build_release.py
    ```
 
-   The script updates the calculator compile-time version, builds P84A and P84B, and produces `release/pi84-runtime.tar.gz`, containing the Python modules and both compiled programs. The standalone PI84 launcher is not a top-level runtime archive member. Its transfer bytes and shared library assets are also embedded in native_assets.py inside the signed runtime for the opt-in native USB helper. Running-app serial OTA still transfers only inactive payload slots.
+   The script updates the calculator compile-time version, builds P84A and P84B, and produces `release/pi84-runtime.tar.gz`, containing the Python modules and both compiled programs. The standalone PI84 launcher and P84UPD updater are not top-level runtime archive members. Their transfer bytes and shared library assets are also embedded in native_assets.py inside the signed runtime for the opt-in native USB helper. Running-app serial OTA still transfers only inactive payload slots.
 
 4. Sign the generated runtime on your PC (provide the path to your private key outside the repository):
 
@@ -65,7 +71,7 @@ When changing Pi84:
    python3 tools/sign_release.py /path/to/pi84-private.pem
    ```
 
-5. Create a GitHub **Release**, not just a Git commit, with a tag that matches the version exactly (e.g. **v0.4.0**). Upload all three files generated in the `publish/` folder as release assets:
+5. Create a GitHub **Release**, not just a Git commit, with a tag that matches the version exactly (e.g. **v0.4.0**). Upload all three files generated in the `publish/` folder as release assets (and the matching P84UPD.8xp, PI84.8xp, P84A.8xp, P84B.8xp and clibs.8xg from release/ for manual installation):
 
    - pi84-manifest.json
    - pi84-manifest.sig

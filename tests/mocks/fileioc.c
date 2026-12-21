@@ -5,6 +5,9 @@
 #include <stdbool.h>
 static struct {char name[10];uint8_t type;bool exists,archived;size_t size,pos;uint8_t data[48000];} vars[8];
 static bool fail_archive,fail_resize;
+static size_t free_ram=150000;
+size_t os_MemChk(void **p){if(p)*p=NULL;return free_ram;}
+void mock_free_ram(size_t n){free_ram=n;}
 static int fail_archive_type=-1;
 static int locate(const char *n,uint8_t type){for(int i=0;i<8;i++)if(vars[i].exists&&vars[i].type==type&&!strcmp(n,vars[i].name))return i;return -1;}
 uint8_t ti_OpenVar(const char *n,const char *mode,uint8_t type){
@@ -30,7 +33,7 @@ void mock_fail_archive(bool fail){fail_archive=fail;}
 
 int ti_Resize(size_t size,uint8_t h){if(!h||size>48000||fail_resize)return 0;vars[h-1].size=size;return (int)size;}
 int ti_Rewind(uint8_t h){if(h)vars[h-1].pos=0;return h!=0;}
-void mock_reset(void){memset(vars,0,sizeof vars);fail_archive=false;fail_resize=false;fail_archive_type=-1;}
+void mock_reset(void){memset(vars,0,sizeof vars);fail_archive=false;fail_resize=false;fail_archive_type=-1;free_ram=150000;}
 
 void mock_fail_resize(bool fail){fail_resize=fail;}
 void mock_fail_archive_type(int type){fail_archive_type=type;}

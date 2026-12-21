@@ -1,6 +1,17 @@
-# Pi84 v0.4.1 — TI-84 Plus CE AI chat
+# Pi84 v0.4.2 — TI-84 Plus CE AI chat
 
 A native calculator chat application and lightweight Raspberry Pi gateway for Groq, OpenAI and compatible chat servers. Pi84 uses the calculator as its user interface; **inference runs on the selected AI server, not on the Pi or calculator**.
+
+## v0.4.2 — December 21, 2026
+
+Pi84 v0.4.2 introduces a dedicated lightweight calculator updater that releases chat memory before receiving a new program. Its animated progress bar displays actual received bytes, verification, installation and reconnect stages. The updater checks free RAM before modifying the inactive A/B slot and retains the working version for recovery. Install P84UPD.8xp once (or via optional native USB sync); older installations can launch it directly, while newer Pi84 versions open it automatically. Existing chats, settings, signed Pi updates and recovery remain intact.
+
+### Upgrade from 0.3.1–0.4.1
+
+1. Back up calculator files. Update the Pi via its existing signed release check or reboot while online.
+2. Exit the chat program, connect the calculator to a computer, and send **P84UPD.8xp** from the matching GitHub release using TI Connect CE. Keep PI84, P84A/P84B and their slot markers.
+3. Reconnect the Pi and open **P84UPD** in Cesium/CEAshell. The helper selects a verified installed slot; if it cannot identify one, select the working slot and its actual version shown in the old chat app, then confirm twice. Hold ALPHA while opening P84UPD to choose the source explicitly.
+4. Wait for the progress bar, checksum and archive stages. Confirm the new version in the Pi84 top bar and Pi update status. Future updates open P84UPD from the app automatically. If an update stops, use ENTER to reopen the source slot.
 
 ## v0.4.1 — December 21, 2026
 
@@ -73,8 +84,7 @@ Pi84 v0.3.4 adds full-resolution 12MP photo capture with improved autofocus and 
 See [docs/ACTIONS.md](docs/ACTIONS.md) for the new automated build and
 protected signing workflow. Run an unsigned build first. The existing
 offline/manual signing path remains supported. Do not expose the private
-key in Git or chat. On a v0.4.0 device, use MODE → Check for update
-after publishing a **signed** v0.4.1 release, then verify both versions
+key in Git or chat. For v0.4.2 and later, use the standalone P84UPD migration above, then verify both versions
 and `running_confirmed`. See [OTA.md](OTA.md) for recovery instructions.
 
 ## Retained v0.3.1 OTA repair
@@ -145,9 +155,9 @@ No SD-card reflash is required. Back up your calculator with TI Connect CE, and 
    cat /opt/pi84-current/VERSION
    ```
 
-   Expected version: 0.4.1. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
+   Expected version: 0.4.2. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
 
-4. For a local v0.4.1 OTA test, keep the v0.4.0 calculator app installed. Open it with the Pi connected and watch the SSH log. Select MODE → Check calculator update if needed. Confirm v0.4.1 in the top bar and `running_confirmed` in the Pi journal. Only use manual calculator transfer if the tested OTA path fails and you need recovery. Back up first.
+4. For a local v0.4.2 OTA test, keep the v0.4.1 calculator app installed and transfer P84UPD.8xp once. Launch P84UPD with the Pi connected, watch the SSH log, and confirm v0.4.2 in the top bar and `running_confirmed` in the Pi journal. Back up first.
 
 ## Fresh installation
 
@@ -156,10 +166,11 @@ Copy the pi folder as above, run `sudo bash install.sh` instead of the upgrade c
 Calculator files in **release/**:
 - `PI84.8xp`: launcher
 - `P84A.8xp`: initial chat app
+- `P84UPD.8xp`: dedicated lightweight updater
 - `clibs.8xg`: CE shared libraries (install missing libraries; if already installed, use compatible versions and don't overwrite shared files blindly).
 - `P84B.8xp`: alternate slot supplied for release building; unnecessary on a fresh install.
 
-Use TI Connect CE to send the launcher, A slot and CLIBS as needed. Launch PI84 via Cesium/CEAshell. On an existing A/B installation, prefer serial or tested native sync rather than manually overwriting an active slot or metadata. Keep enough free RAM and archive space for a second slot and transfer. Never run an unknown calculator OS update.
+Use TI Connect CE to send the launcher, updater, A slot and CLIBS as needed. Launch PI84 via Cesium/CEAshell. On an existing A/B installation, prefer serial or tested native sync rather than manually overwriting an active slot or metadata. Keep enough free RAM and archive space for a second slot and transfer. Never run an unknown calculator OS update.
 
 ## Wi-Fi and API setup
 

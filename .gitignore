@@ -9,3 +9,6 @@ publish/
 *.pem
 
 /ci-release/
+
+calculator/updater/bin/
+calculator/updater/obj/
