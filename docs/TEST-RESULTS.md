@@ -1,3 +1,16 @@
+# Pi84 v0.4.4 validation — 2026-12-21
+
+- CEdev v15.0 rebuilt both slots, the launcher and matching updater. Both
+  slot payloads are under the 48,000-byte limit. The updater's code/data and
+  static RAM budgets are unchanged.
+- 96 automated host tests passed, including archived dismissal persistence,
+  invalid/malformed offers, newer-version eligibility, legacy-slot probe
+  suppression, explicit manual retry, and the v0.4.3-to-v0.4.4 real-payload
+  simulated transfer. A runtime self-test validates the bundled assets.
+- The centered GraphX modal, keyboard interactions and actual archive
+  writes on the physical calculator require hardware validation. The
+  signed-release workflow still requires owner approval.
+
 # Pi84 v0.4.2 validation — 2026-12-21
 
 - CEdev v15.0 built the two actual calculator slots, launcher and standalone

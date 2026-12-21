@@ -1,3 +1,7 @@
+# v0.4.4 — 2026-12-21
+
+Pi84 v0.4.4 adds a centered, optional update prompt with Dismiss and Update buttons, showing the available version before launching the dedicated updater. Dismissals and attempted versions are remembered across app launches, and manual update checks remain available. The Pi also stops auto-triggering older v0.4.2 and v0.4.3 chat slots, making recovery safer after a problematic update. The signed update process, animated updater and saved conversations are unchanged.
+
 # v0.4.3 — 2026-12-21
 
 Pi84 v0.4.3 is a minimal OTA test release. The version number and release notes have been updated to verify that the dedicated P84UPD updater introduced in v0.4.2 can download, verify, install and launch a new calculator version, and that the Pi updates itself through the signed release process. No new features or settings changes are included; keep your existing P84UPD installed.
