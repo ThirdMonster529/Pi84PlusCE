@@ -6,7 +6,7 @@ After=NetworkManager.service
 [Service]
 Type=simple
 WorkingDirectory=/opt/pi84-bootstrap
-ExecStart=/usr/bin/python3 /opt/pi84-bootstrap/boot.py
+ExecStart=/usr/bin/python3 -E -B /opt/pi84-bootstrap/boot.py
 Restart=on-failure
 RestartSec=3
 StateDirectory=pi84

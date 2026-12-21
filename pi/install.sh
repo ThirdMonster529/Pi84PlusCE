@@ -26,13 +26,17 @@ runtime="/opt/pi84-runtime/$version"
 if [[ ! -d "$runtime" ]]; then
   stage="$(mktemp -d /opt/pi84-runtime/.install-XXXXXX)"
   cp -r pi84 calculator VERSION "$stage/"
-  (cd "$stage" && python3 -m pi84 --self-test)
+  # Bytecode from a source ZIP is not a trusted part of a release.
+  find "$stage/pi84" -type d -name '__pycache__' -prune -exec rm -rf -- {} +
+  find "$stage/pi84" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
+  (cd "$stage" && python3 -E -B -m pi84 --self-test)
   chmod 0755 "$stage"
   mv "$stage" "$runtime"
 else
-  (cd "$runtime" && python3 -m pi84 --self-test)
+  (cd "$runtime" && python3 -E -B -m pi84 --self-test)
 fi
-cp bootstrap/*.py /opt/pi84-bootstrap/
+install -m 0644 bootstrap/*.py /opt/pi84-bootstrap/
+rm -rf -- /opt/pi84-bootstrap/__pycache__
 # Initial install or migration only: keep an existing OTA-selected runtime.
 if [[ ! -L /opt/pi84-current ]]; then
   ln -s "$runtime" /opt/pi84-current

@@ -50,10 +50,17 @@ def ti_payload(binary, slot):
 def read_manifest(raw):
     if len(raw)>16384:
         raise ValueError("Manifest too large.")
-    m=json.loads(raw)
+    def unique(pairs):
+        result={}
+        for name,value in pairs:
+            if name in result:raise ValueError("Duplicate manifest field.")
+            result[name]=value
+        return result
+    m=json.loads(raw,object_pairs_hook=unique)
     if not isinstance(m,dict) or set(m)!={"format","version","asset","size","sha256"}:
         raise ValueError("Unsupported manifest schema.")
-    if m["format"]!=1 or m["asset"]!=ASSET or not re.fullmatch("[0-9a-f]{64}",str(m["sha256"])):
+    if (type(m["format"]) is not int or m["format"]!=1 or m["asset"]!=ASSET or
+            not isinstance(m["sha256"],str) or not re.fullmatch("[0-9a-f]{64}",m["sha256"])):
         raise ValueError("Invalid manifest.")
     version_number(m["version"])
     if type(m["size"]) is not int or not 0<m["size"]<=MAX_ASSET:
@@ -70,7 +77,7 @@ def extract_runtime(raw, destination, version):
         for member in tar:
             name=member.name
             allowed=name in REQUIRED or re.fullmatch(r"pi84/[A-Za-z_][A-Za-z_0-9]*\.py",name)
-            if not allowed or not member.isfile() or name in seen or member.size<0 or member.size>2*1024*1024:
+            if not allowed or member.type not in (tarfile.REGTYPE,tarfile.AREGTYPE) or name in seen or member.size<0 or member.size>2*1024*1024:
                 raise ValueError("Unsafe or unsupported release member.")
             total+=member.size
             if len(seen)>=50 or total>16*1024*1024:

@@ -1,3 +1,9 @@
+# Pi84 v0.4.7 candidate host validation — 2026-12-21
+
+- 24 isolated security tests passed using real OpenSSL ephemeral Ed25519 keys, inert fixtures, and mocked HTTP. Rejection checks include corrupt signatures and archives, foreign signing keys, signed downgrades, tampered failed-release records, unsigned cache files, links, malformed manifests, changed staged files, and altered manual assets. Tests preserve the running runtime.
+- Candidate Python self-test and shell syntax checks pass. Locally available calculator binaries were v0.4.6; this is **not** a locally rebuilt v0.4.7 firmware test. CEdev and pyserial are not available in the local executor. Full CEdev and serial/PTY regressions must run in unsigned CI, and real Pi/TI tests remain outstanding.
+- No production key or release publishing was used.
+
 # Pi84 v0.4.6 validation — 2026-12-21
 
 - CEdev v15.0 rebuilt both slots: P84A 43,744 bytes (43,668-byte OTA payload), P84B 43,743 bytes (43,667-byte payload), below the unchanged 48,000-byte updater limit. The updater is 16,511 bytes; 26,057 bytes code/data and 6,949 bytes static RAM. Slot B static RAM is 56,576 bytes.

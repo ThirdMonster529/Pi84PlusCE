@@ -1,3 +1,11 @@
+## v0.4.7 (candidate) — 2026-12-21
+
+- Strict Ed25519 trust configuration, HTTPS transport and manifest validation.
+- Complete staged file inventory and activation recheck including bytecode rejection.
+- Retain the existing signing key, v1 manifest format, calculator protocol and fallback slots.
+- Validate manual release assets against the signed archive, and optionally pin signer public-key fingerprint in the protected workflow.
+- Add adversarial OTA security tests and documented one-time local stable bootstrap upgrade.
+
 # v0.4.6 — 2026-12-21
 
 Pi84 v0.4.6 adds automatic signed GitHub update checks as soon as regular Wi-Fi connects, every 15 minutes afterward, and one-minute retries after failed checks. Verified Pi releases wait for a fresh idle acknowledgement from the calculator or a safe disconnected interval before activating. Chat requests, drafts, camera sessions, setup, dashboard sessions and older calculator slots are protected. The optional calculator update prompt, manual update and rollback paths, and dedicated updater remain unchanged. Automatic check status is visible in the Pi service log and --update-status.

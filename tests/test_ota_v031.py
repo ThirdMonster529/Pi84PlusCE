@@ -247,7 +247,7 @@ class BridgeTests(unittest.TestCase):
             key=root/"public.pem";key.touch()
             bridge=manual_ota.ManualOTA(old,root/"bridge")
             token="1"*32
-            with patch.object(ota,"CONFIG",cfg),patch.object(ota,"PUBLIC",key),patch.object(ota,"wifi_available",return_value=True),patch.object(ota,"stage",return_value=new) as stage:
+            with patch.object(ota,"CONFIG",cfg),patch.object(ota,"PUBLIC",key),patch.object(ota,"load_trust",return_value=("owner/project",b"mock-only")),patch.object(ota,"wifi_available",return_value=True),patch.object(ota,"stage",return_value=new) as stage:
                 ota.atomic_json(bridge.request,{"id":token,"action":"check"})
                 self.assertIsNone(bridge.poll(probation=True));stage.assert_not_called()
                 self.assertEqual(ota.read_json(bridge.response)["state"],"busy")

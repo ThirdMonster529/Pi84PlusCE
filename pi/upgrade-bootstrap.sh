@@ -1,19 +1,22 @@
 #!/bin/bash
-# One author-approved local install of stable rollback bridge, not an OTA payload.
+# Local installation of the fixed trust bootstrap. Not part of OTA payloads.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 [[ $EUID == 0 ]] || { echo "Run with sudo."; exit 1; }
 if [[ $# -eq 0 ]]; then previous=""
 elif [[ $# -eq 2 && "$1" == "--previous" && "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then previous="$2"
 else echo "Usage: sudo bash upgrade-bootstrap.sh [--previous VERSION]"; exit 2; fi
-[[ -L /opt/pi84-current && -d /opt/pi84-bootstrap ]] || { echo "Install Pi84 first."; exit 1; }
+[[ -L /opt/pi84-current && -d /opt/pi84-bootstrap && ! -L /opt/pi84-bootstrap ]] || { echo "Install Pi84 first."; exit 1; }
 [[ ! -e /var/lib/pi84/ota-pending.json ]] || { echo "Wait for OTA probation first."; exit 1; }
 # Validate explicit previous runtime before replacing the stable entry point.
-python3 - "$previous" <<'PY'
+python3 -E -B - "$previous" <<'PY'
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path("bootstrap").resolve()))
 import ota
+for f in Path("bootstrap").glob("*.py"):
+    compile(f.read_bytes(),str(f),"exec")
+# Do not change or regenerate the pinned public key.
 v=sys.argv[1]
 current=ota.CURRENT.resolve()
 if v:
@@ -32,8 +35,10 @@ restore() {
     fi
 }
 trap restore EXIT
-cp bootstrap/*.py /opt/pi84-bootstrap/
-python3 - "$previous" <<'PY'
+install -m 0644 bootstrap/*.py /opt/pi84-bootstrap/
+rm -rf -- /opt/pi84-bootstrap/__pycache__
+
+python3 -E -B - "$previous" <<'PY'
 import sys
 from pathlib import Path
 sys.path.insert(0,"/opt/pi84-bootstrap")

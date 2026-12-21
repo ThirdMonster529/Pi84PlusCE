@@ -9,6 +9,7 @@ import tarfile
 import shutil
 import tempfile
 from pathlib import Path
+from verify_release_artifact import verify
 
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location("release_format",ROOT/"pi/pi84/release_format.py")
@@ -26,6 +27,8 @@ def main():
         version=tar.extractfile("VERSION").read(40).decode().strip()
     fmt.version_number(version)
     with tempfile.TemporaryDirectory() as stage:fmt.extract_runtime(raw,stage,version)
+    if args.runtime.resolve()==(ROOT/"release"/fmt.ASSET).resolve():
+        verify(ROOT/"release",expected_version=(ROOT/"pi/VERSION").read_text().strip())
     args.out.mkdir(exist_ok=True,parents=True)
     manifest=args.out/fmt.MANIFEST
     signature=args.out/fmt.SIGNATURE

@@ -7,8 +7,14 @@ import signal
 import threading
 
 from .config import Config
-from .network import Network
-from .service import usb_loop
+
+
+def bootstrap_policy_present():
+    try:
+        # Fixed bootstrap is deliberately not part of the OTA runtime.
+        return 'POLICY="2"' in Path("/opt/pi84-bootstrap/ota.py").read_text().splitlines()
+    except OSError:
+        return False
 
 
 def main():
@@ -51,6 +57,7 @@ def main():
                           "github_ota":{"configured":bool(repo and (folder/"ota-public.pem").is_file()),
                                         "repository":repo,
                                         "manual_bridge_installed":Path("/opt/pi84-bootstrap/manual_ota.py").is_file(),
+                                        "hardened_bootstrap_installed":bootstrap_policy_present(),
                                         "automatic":read_json(folder/"automatic-ota.json",{})},
                           "calculator":state},indent=2))
         return
@@ -60,6 +67,8 @@ def main():
         print("Password:", cfg.get("setup_password"))
         print("Portal: http://10.42.0.1")
         return
+    from .network import Network
+    from .service import usb_loop
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
