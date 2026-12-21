@@ -1,5 +1,11 @@
 # Pi84 release history
 
+## v0.4.1 — 2026-12-21
+
+- Six-digit dashboard PIN with five failed attempts; fixed form origin handling while retaining CSRF and HTTPS.
+- Faster CRC validation, verification progress, active-update heartbeat tolerance and backwards-compatible sender keepalives.
+- Manual checks prefer newer signed releases even if the calculator is behind; ENTER opens an already verified inactive slot.
+
 ## v0.4.0 — 2026-12-20
 
 - Native nearby/saved Wi-Fi manager, chat search, editable favorite prompts, custom instructions and global saved-photo gallery.

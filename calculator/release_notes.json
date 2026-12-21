@@ -1,14 +1,11 @@
 {
-  "version": "0.4.0",
-  "previous": "0.3.4",
-  "date": "2026-12-20",
+  "version": "0.4.1",
+  "previous": "0.4.0",
+  "date": "2026-12-21",
   "changes": [
-    "Wi-Fi manager shows nearby networks, signal strength and saved profiles. Confirm before switching to a saved network. Use setup for new network credentials.",
-    "AI provider profiles support Groq, OpenAI and OpenAI-compatible endpoints; configure models and separate keys in the local dashboard. Vision-capable models can use the camera.",
-    "Local rolling token and request counters, rate-limit cooldown and smart context budget. Older turns are summarized as local excerpts without extra API calls.",
-    "Improved automatic local chat titles, search titles and message bodies, favorite prompts, custom instructions and saved photo gallery.",
-    "Opt-in local HTTPS dashboard with a temporary password shown on the calculator. Browse and rename conversations, view photos, manage favorites, providers, preferences, Wi-Fi and diagnostics.",
-    "Rollback control for retained previous Pi runtime after installing the v0.4.0 stable bootstrap; hold 2nd on launcher to select previous calculator slot. Existing startup probation remains automatic.",
-    "Response headings and code markers have improved chat rendering. All settings, chat history and existing OTA trust are preserved. Updated User guide and Latest update."
+    "Local dashboard login now accepts a six-digit PIN. Fixed rejected forms from browsers that omit the Origin header; CSRF and HTTPS remain enforced. Five incorrect PIN attempts close access.",
+    "OTA verification uses faster CRC32, dedicated progress text, extended acknowledgement windows and heartbeats for compatible older calculator clients.",
+    "Manual update checks prefer the newest signed Pi release even when the calculator is behind. Verified inactive slots can be launched with ENTER instead of rewriting them. Existing conversations, keys and previous slot remain intact.",
+    "User guide and Latest update reflect the new PIN and update flow."
   ]
 }

@@ -14,7 +14,9 @@ from . import protocol as p
 LOG = logging.getLogger("pi84.calc_ota")
 ACK_BEGIN, ACK_CHUNK, ACK_VERIFIED, ACK_FAILED, ACK_RESTART = range(5)
 ACK_TIMEOUT = 12
-TRANSFER_TIMEOUT = 95
+ACK_BEGIN_TIMEOUT = 30
+ACK_VERIFY_TIMEOUT = 45
+TRANSFER_TIMEOUT = 180
 CHUNK_SIZE = 512
 LEGACY_CHUNK_SIZE = 256
 LEGACY_PAUSE = .025
@@ -140,10 +142,14 @@ def decode_report(raw):
     return slot, running, receipt, target_slot, target
 
 
-def wait_ack(acks, phase, offset, cancel, closed, deadline):
-    until = min(deadline, time.monotonic() + ACK_TIMEOUT)
+def wait_ack(acks, phase, offset, cancel, closed, deadline, *, timeout=None, heartbeat=None):
+    until = min(deadline, time.monotonic() + (ACK_TIMEOUT if timeout is None else timeout))
+    next_heartbeat=time.monotonic()+2
     while not cancel.is_set() and not closed.is_set():
-        remain = until - time.monotonic()
+        now=time.monotonic()
+        remain = until - now
+        if heartbeat and now>=next_heartbeat and remain>0:
+            heartbeat();next_heartbeat=now+2
         if remain <= 0:
             raise TransferError("Calculator acknowledgement timed out.")
         try:
@@ -168,9 +174,13 @@ def send_program(session, frame, cancel, header, raw, modern):
     journal.start(running, slot, target, size, modern)
     deadline = time.monotonic() + TRANSFER_TIMEOUT
     try:
+        # Old receivers abort after 9 seconds without STATUS, even if they
+        # are busy checking an archived slot or verifying the received CRC.
+        def heartbeat():session.emit(p.STATUS,payload=session.network.status(),cancel=cancel)
+        heartbeat()
         session.emit(p.UPDATE_BEGIN, frame.request, header, cancel)
         if modern:
-            wait_ack(session.update_acks, ACK_BEGIN, 0, cancel, session.closed, deadline)
+            wait_ack(session.update_acks, ACK_BEGIN, 0, cancel, session.closed, deadline,timeout=ACK_BEGIN_TIMEOUT,heartbeat=heartbeat)
         else:
             cancel.wait(.15)  # old client needs time to create its TI variable
         chunk = CHUNK_SIZE if modern else LEGACY_CHUNK_SIZE
@@ -192,9 +202,12 @@ def send_program(session, frame, cancel, header, raw, modern):
                 next_log += 25
         if cancel.is_set() or session.closed.is_set():
             raise TransferError("Transfer interrupted before verification.")
+        heartbeat()
+        session.emit(p.UPDATE_PROGRESS,frame.request,b"Verifying complete program checksum...",cancel)
         session.emit(p.UPDATE_END, frame.request, cancel=cancel)
+        heartbeat()
         if modern:
-            wait_ack(session.update_acks, ACK_VERIFIED, size, cancel, session.closed, deadline)
+            wait_ack(session.update_acks, ACK_VERIFIED, size, cancel, session.closed, deadline,timeout=ACK_VERIFY_TIMEOUT,heartbeat=heartbeat)
             journal.phase("awaiting_install", "Calculator verified length, CRC and readback; waiting for archive/launch.")
             session.emit(p.UPDATE_READY, frame.request, cancel=cancel)
         else:

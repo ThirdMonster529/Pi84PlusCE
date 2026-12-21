@@ -1,6 +1,10 @@
-# Pi84 v0.4.0 — TI-84 Plus CE AI chat
+# Pi84 v0.4.1 — TI-84 Plus CE AI chat
 
 A native calculator chat application and lightweight Raspberry Pi gateway for Groq, OpenAI and compatible chat servers. Pi84 uses the calculator as its user interface; **inference runs on the selected AI server, not on the Pi or calculator**.
+
+## v0.4.1 — December 21, 2026
+
+Pi84 v0.4.1 improves dashboard sign-in with a six-digit PIN, browser-compatible form validation, and a five-attempt limit. OTA improvements include faster calculator checksum verification, explicit verification progress, longer acknowledgement windows and additional heartbeats for older clients. Manual update checks prefer the latest signed Pi release, and a verified inactive calculator slot can be opened directly. Existing chats, credentials and A/B recovery are preserved.
 
 ## v0.4.0 — December 20, 2026
 
@@ -69,8 +73,8 @@ Pi84 v0.3.4 adds full-resolution 12MP photo capture with improved autofocus and 
 See [docs/ACTIONS.md](docs/ACTIONS.md) for the new automated build and
 protected signing workflow. Run an unsigned build first. The existing
 offline/manual signing path remains supported. Do not expose the private
-key in Git or chat. On a v0.3.4 device, use MODE → Check for update
-after publishing a **signed** v0.4.0 release, then verify both versions
+key in Git or chat. On a v0.4.0 device, use MODE → Check for update
+after publishing a **signed** v0.4.1 release, then verify both versions
 and `running_confirmed`. See [OTA.md](OTA.md) for recovery instructions.
 
 ## Retained v0.3.1 OTA repair
@@ -141,9 +145,9 @@ No SD-card reflash is required. Back up your calculator with TI Connect CE, and 
    cat /opt/pi84-current/VERSION
    ```
 
-   Expected version: 0.4.0. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
+   Expected version: 0.4.1. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
 
-4. For a local v0.4.0 OTA test, keep the v0.3.4 calculator app installed. Open it with the Pi connected and watch the SSH log. Select MODE → Check calculator update if needed. Confirm v0.4.0 in the top bar and `running_confirmed` in the Pi journal. Only use manual calculator transfer if the tested OTA path fails and you need recovery. Back up first.
+4. For a local v0.4.1 OTA test, keep the v0.4.0 calculator app installed. Open it with the Pi connected and watch the SSH log. Select MODE → Check calculator update if needed. Confirm v0.4.1 in the top bar and `running_confirmed` in the Pi journal. Only use manual calculator transfer if the tested OTA path fails and you need recovery. Back up first.
 
 ## Fresh installation
 
