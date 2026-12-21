@@ -1,6 +1,15 @@
-# Pi84 v0.4.5 — TI-84 Plus CE AI chat
+# Pi84 v0.4.6 — TI-84 Plus CE AI chat
 
 A native calculator chat application and lightweight Raspberry Pi gateway for Groq, OpenAI and compatible chat servers. Pi84 uses the calculator as its user interface; **inference runs on the selected AI server, not on the Pi or calculator**.
+
+## v0.4.6 — December 21, 2026
+
+Pi84 v0.4.6 adds automatic signed GitHub update checks as soon as regular Wi-Fi connects, every 15 minutes afterward, and one-minute retries after failed checks. Verified Pi releases wait for a fresh idle acknowledgement from the calculator or a safe disconnected interval before activating. Chat requests, drafts, camera sessions, setup, dashboard sessions and older calculator slots are protected. The optional calculator update prompt, manual update and rollback paths, and dedicated updater remain unchanged. Automatic check status is visible in the Pi service log and --update-status.
+
+- **First upgrade:** install v0.4.6 using the existing manual check or restart the online Pi. The new scheduler lives in the signed runtime, reusing the installed stable update bridge; no separate SSH bootstrap upgrade is required for installations that already support manual signed checks.
+- **Scheduling:** Wi-Fi station connectivity is independent of AI provider readiness. Check immediately on connection, every 900 seconds after a completed current/blocked/ready check, and retry errors after 60 seconds. No check while setup, network changes or startup probation block it.
+- **Activation:** while a v0.4.6-or-newer calculator is attached, require an idle chat screen and no input for ten seconds, an exact fresh nonce acknowledgement, no pending job/output, photo, camera, open dashboard or pending network/power operation. Older slots and the standalone updater do not send the new idle acknowledgement, so automatic activation waits until the serial link is disconnected for at least 15 seconds, and any previous USB worker/transfer has finished. The user can still choose manual update. A short calculator reservation prevents new work during automatic activation.
+- **Monitoring:** `sudo journalctl -u pi84 -f` shows automatic check, waiting for idle, and activation events. `cd /opt/pi84-current && sudo python3 -m pi84 --update-status` includes `github_ota.automatic`. The calculator still asks Dismiss or Update after a newer Pi runtime is active. The user's prior dismissal and the stable bootstrap's failed-release block are respected.
 
 ## v0.4.5 — December 21, 2026
 
@@ -179,7 +188,7 @@ No SD-card reflash is required. Back up your calculator with TI Connect CE, and 
    cat /opt/pi84-current/VERSION
    ```
 
-   Expected version: 0.4.5. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
+   Expected version: 0.4.6. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
 
 4. For a local v0.4.3 OTA test, keep v0.4.2 and P84UPD already installed on the calculator. Open Pi84 with the Pi connected and choose MODE > Check for update. Confirm v0.4.3 in the top bar and `running_confirmed` in the Pi journal. Back up first.
 

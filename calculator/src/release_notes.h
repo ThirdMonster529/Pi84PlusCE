@@ -2,6 +2,6 @@
 #ifndef PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_DATE "2026-12-21"
-#define PI84_PREVIOUS_VERSION "0.4.4"
-#define PI84_RELEASE_CHANGES "- Twelve presets, four named custom palettes, RGB controls and live chat preview.\n\n- Choose Small, Normal or Large text; rounded, square or minimal bubbles; left/right or full width; scrollbar and waiting animation.\n\n- Manage appearance in the HTTPS dashboard and explicitly sync it to or from the calculator. Older slots retain their settings.\n\n- OTA consent test: Dismiss or Update, with the same dedicated updater and rollback safeguards."
+#define PI84_PREVIOUS_VERSION "0.4.5"
+#define PI84_RELEASE_CHANGES "- The Pi checks signed GitHub releases automatically when Wi-Fi connects and every 15 minutes afterward. Failed checks retry after one minute without a reboot.\n\n- A verified Pi release activates only after a fresh idle handshake from a compatible calculator, or after the calculator has been disconnected for 15 seconds. Chat, camera, drafts, dashboard and setup are protected.\n\n- The calculator still offers Dismiss or Update after the Pi upgrades. Manual checks, rollback and the standalone updater are unchanged.\n\n- Use journalctl or --update-status on the Pi to see automatic check status."
 #endif

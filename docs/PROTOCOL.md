@@ -254,3 +254,13 @@ are safe to contact manually; new clients do not send flags 13 to them.
 FEATURES bit 6 (0x40) advertises optional appearance sync. Requests 30 LOOK_GET (empty), 31 LOOK_SET (152-byte record). LOOK_GET replies 161 LOOK_STATE then DONE. LOOK_SET validates and atomically saves the library, then DONE. Errors leave the previous valid Pi snapshot unchanged. Neither request includes API keys or chat contents. The calculator explicitly confirms replacement in each direction.
 
 The P84L record is magic (4), active theme (1), font, spacing, shape, full width, scrollbar, animation (6), four profiles (each 13-byte NUL-terminated ASCII name and 21 RGB bytes: background, user, AI, text, accent, bar, selection), reserved zero bytes (4), XOR of bytes 0–150 with 0xA5 (1). Frame CRC protects the wire; the record checksum detects simple storage corruption, not malicious tampering. Invalid selections, unreadable text, and invalid options are rejected.
+
+## v0.4.6 automatic Pi restart reservation
+
+The signed-runtime scheduler reuses the existing root-owned update bridge. It never changes the active runtime symlink itself. Bridge requests from automatic checks, manual checks and rollback have one exclusive lease. A pending staged ticket expires after 60 seconds on the runtime side (the stable bridge allows 90); renew on idle or at the normal 15-minute interval.
+
+- 162 RESTART_QUERY: unsolicited request ID 0, payload 5 bytes: mode (0 = idle inquiry for ticket renewal; 1 = reserve for immediate activation), 4-byte random nonce. Issued only to a reported 0.4.6+ chat slot, with no active worker, attached photo, live preview, queued output or unsafe network/dashboard/power state.
+- 32 RESTART_IDLE: request ID 0, identical five bytes, sent only on an idle chat screen (no prompt, selection, attached photo, draft, active request or key activity for 10 seconds). Mode 1 temporarily reserves chat UI for restart, mode 0 does not. Unknown queries are ignored by older clients. The Pi accepts only its exact fresh nonce for the same live session within four seconds, checks idle again, then submits the signed apply ticket. Calculator reservation times out after 15 seconds or disconnect; Pi admission is blocked during the restart, with bounded recovery if the bootstrap does not stop the runtime.
+- Without a compatible attached calculator, automatic activation is deferred until the serial port has been absent for at least 15 seconds and no previous worker or recent calculator transfer remains. Manual update ACKs keep their existing semantics.
+
+The calculator's periodic metadata probe is still local only; after the Pi activates a signed release, its offer/dismiss workflow applies unchanged.
