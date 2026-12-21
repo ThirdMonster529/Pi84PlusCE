@@ -1,6 +1,15 @@
-# Pi84 v0.4.4 — TI-84 Plus CE AI chat
+# Pi84 v0.4.5 — TI-84 Plus CE AI chat
 
 A native calculator chat application and lightweight Raspberry Pi gateway for Groq, OpenAI and compatible chat servers. Pi84 uses the calculator as its user interface; **inference runs on the selected AI server, not on the Pi or calculator**.
+
+## v0.4.5 — December 21, 2026
+
+Pi84 v0.4.5 expands appearance customization with twelve presets, four named custom palettes, a live RGB editor, small/normal/large chat text, rounded/square/minimal bubbles, full-width messages, and scrollbar and waiting-animation toggles. The HTTPS dashboard adds color pickers and explicit two-way theme-library sync. This release also exercises the optional OTA prompt introduced in v0.4.4 and retains the dedicated updater and rollback safeguards.
+
+- **Themes:** use LEFT/RIGHT to preview the 12 presets or saved custom themes, ENTER to save. 2nd copies a preset into a free custom slot or edits the selected custom. UP/DOWN chooses a color, 2nd cycles its R/G/B channel, LEFT/RIGHT adjusts intensity. ENTER saves; CLEAR cancels; ALPHA names a custom theme (12 ASCII characters). DEL twice removes it. Colors that make text hard to read are rejected.
+- **Display:** UP/DOWN selects a setting, LEFT/RIGHT previews choices, ENTER saves, 2nd restores defaults in the draft. The animation setting affects chat waiting dots, not updater progress. Scroll keys still work when the chat scrollbar is hidden.
+- **Dashboard:** open Local dashboard and Appearance. Before editing, send the saved calculator library via **+ twice** on Themes. Save dashboard changes, then **- twice** to load them on the calculator. Both directions explicitly replace the destination library. Four profiles fit in a 152-byte snapshot; the calculator works offline and its previous AppVars are untouched.
+- **OTA test:** from v0.4.4 select MODE > Check for update, or wait for the update offer when the Pi has upgraded. Dismiss first, relaunch to verify no repeat offer, then manually check and install. No new P84UPD sideload needed. The chat slots now use CEdev ZX0 compression to fit into the existing 48,000-byte OTA payload limit; actual launch on hardware remains to be verified.
 
 ## v0.4.4 — December 21, 2026
 
@@ -170,7 +179,7 @@ No SD-card reflash is required. Back up your calculator with TI Connect CE, and 
    cat /opt/pi84-current/VERSION
    ```
 
-   Expected version: 0.4.4. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
+   Expected version: 0.4.5. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
 
 4. For a local v0.4.3 OTA test, keep v0.4.2 and P84UPD already installed on the calculator. Open Pi84 with the Pi connected and choose MODE > Check for update. Confirm v0.4.3 in the top bar and `running_confirmed` in the Pi journal. Back up first.
 

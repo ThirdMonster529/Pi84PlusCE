@@ -1,3 +1,10 @@
+# Pi84 v0.4.5 validation — 2026-12-21
+
+- CEdev v15.0 built the two actual chat slots with ZX0 self-extracting compression; P84A is 43,526 bytes (43,450-byte OTA payload) and P84B is 43,515 bytes (43,439-byte payload). Both fit the existing 48,000-byte limit without modifying the installed helper. The matching updater is 16,511 bytes, with 26,057 bytes code/data and 6,949 bytes static RAM. The chat slot B static RAM is 56,568 bytes.
+- 102 automated host tests passed, including six new appearance tests: palette parity, readable preset colors, archived custom profile round trips, legacy AppVar migration, malformed records, invalid dashboard changes, and bidirectional Linux PTY sync. Previous OTA tests transfer the actual new payload from 0.4.4 through the simulated C receiver and check rollback and consent behavior.
+- Runtime self-test passed; all four installation/diagnostic scripts passed shell syntax checks.
+- Real TI-84 GraphX rendering, small font legibility, ZX0 decompression, USB, and archive behavior require physical hardware testing. The signed-release workflow still requires the owner's approval. No private signing key was accessed.
+
 # Pi84 v0.4.4 validation — 2026-12-21
 
 - CEdev v15.0 rebuilt both slots, the launcher and matching updater. Both

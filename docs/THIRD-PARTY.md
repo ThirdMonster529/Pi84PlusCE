@@ -4,3 +4,5 @@ The compiled Pi84 program links runtime portions of the CE C/C++ Toolchain v15.0
 The unmodified CE libraries group is from https://github.com/CE-Programming/libraries/releases/download/v15.0/clibs.8xg, with its separate BSD-2-Clause release repository license and toolchain LGPL notice included alongside the GPL text. Library implementations are in the toolchain source repository.
 
 No source code or assets from novano1d/calcGPT are included. The protocol and UI are original to Pi84. The public CE library interfaces are used according to their documentation.
+
+The compact calculator font contains raster glyphs derived from DejaVu Sans Mono, at 7 pixels. The Bitstream Vera/DejaVu font license and attribution appear in SMALL-FONT-LICENSE.txt.

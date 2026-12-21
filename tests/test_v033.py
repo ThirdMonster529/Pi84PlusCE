@@ -131,7 +131,7 @@ class ThemeTests(unittest.TestCase):
         # Still readable in RAM, but persistence failure is reported.
         self.assertEqual(self.lib.theme_load(),2)
     def test_corrupt_or_unknown_theme_falls_back(self):
-        for raw in [b"",b"P84T\x06\xf9",b"P84T\x02\x02",b"P84X\x01\xfe",b"P84T\x01\xfeextra"]:
+        for raw in [b"",b"P84T\x0c\xf3",b"P84T\x02\x02",b"P84X\x01\xfe",b"P84T\x01\xfeextra"]:
             f=self.lib.ti_Open(b"P84THEME",b"w")
             self.lib.ti_Write(raw,1,len(raw),f);self.lib.ti_Close(f)
             self.assertEqual(self.lib.theme_load(),0)
