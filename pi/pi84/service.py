@@ -194,9 +194,6 @@ class Session:
                      "AB"[slot],calc_ota.version_text(running),__version__," (manual)" if manual else "")
             if result == "WAIT":
                 self.emit(p.UPDATE_NONE,req,b"WAIT",cancel)
-            elif result is not None:
-                header,raw=result
-                calc_ota.send_program(self,frame,cancel,header,raw,modern)
             elif manual and update_assets.PENDING.exists():
                 self.emit(p.UPDATE_NONE,req,b"WAIT",cancel)
             elif manual:
@@ -209,6 +206,11 @@ class Session:
                     # Only request activation after the live calculator has acknowledged.
                     remote_update.apply(ticket)
                     self.restart_until=time.monotonic()+70
+                elif result is not None:
+                    # Manual checks may skip intermediate calculator releases;
+                    # if no newer Pi release can be applied, use local signed assets.
+                    header,raw=result
+                    calc_ota.send_program(self,frame,cancel,header,raw,modern)
                 else:
                     messages={"bootstrap_required":"Install new Pi bootstrap first.",
                               "current":"Pi and calculator are up to date.",
@@ -218,6 +220,9 @@ class Session:
                               "busy":"Pi startup verification in progress.",
                               "blocked":"Last release failed probation. Publish a newer signed release."}
                     self.emit(p.UPDATE_NONE,req,messages[state],cancel)
+            elif result is not None:
+                header,raw=result
+                calc_ota.send_program(self,frame,cancel,header,raw,modern)
             else:
                 self.emit(p.UPDATE_NONE,req,b"",cancel)
         except calc_ota.TransferError as exc:

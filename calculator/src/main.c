@@ -133,6 +133,7 @@ static uint16_t tx_len, tx_pos;
 static parser_t parser;
 static bool update_checked=false,update_install=false;
 static bool update_capable, update_flow, update_manual, update_verified, update_wait_restart;
+static bool stored_slot_ready, launch_stored;
 static bool update_auto_blocked, report_confirmed, update_signal_pending;
 static uint8_t update_signal[113], update_signal_len;
 static uint16_t update_signal_id;
@@ -796,7 +797,7 @@ static void draw_update(void) {
     wrap_at(notice[0]?notice:"Checking for updates...",12,128,296,COLOR_WHITE,5);
     if(update_wait_restart)text_at("Waiting for Pi to come back online",12,190,COLOR_MUTED);
     else if(job==JOB_UPDATE)text_at("Do not unplug calculator",12,190,COLOR_MUTED);
-    text_at(job==JOB_UPDATE?"CLEAR: cancel":update_wait_restart?"CLEAR: return to chat":"ENTER or CLEAR: back",12,223,COLOR_MUTED);
+    text_at(stored_slot_ready?"ENTER: launch newer  CLEAR: back":job==JOB_UPDATE?"CLEAR: cancel":update_wait_restart?"CLEAR: return to chat":"ENTER or CLEAR: back",12,223,COLOR_MUTED);
 }
 static void draw_info(void) {
     header("Connection");
@@ -964,7 +965,7 @@ static void check_update(bool manual) {
     rollback_request=false;
     uint8_t b[6]={PI84_SLOT,(uint8_t)PI84_VERSION,(uint8_t)(PI84_VERSION>>8),(uint8_t)(PI84_VERSION>>16),(uint8_t)(PI84_VERSION>>24),manual?3:1};
     if(!begin(P_UPDATE_CHECK,b,update_capable?6:5,JOB_UPDATE))return;
-    update_flow=update_capable;update_manual=manual;update_verified=false;
+    update_flow=update_capable;update_manual=manual;update_verified=false;stored_slot_ready=false;
     update_signal_pending=false;
     update_record=(slot_record){0,0,0};update_received=0;
     update_checked=true;last_update_check=clock();
@@ -1143,7 +1144,8 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
             screen=SCREEN_UPDATE;update_wait_restart=false;dirty=true;
             slot_record prior;
             if(slot_read(INACTIVE_SLOT,&prior)&&prior.version>=update_record.version&&slot_check(INACTIVE_SLOT,&prior)){
-                job_failure("Update is already stored. Exit, then launch the newer slot or PI84.");return;
+                job_failure("Update already stored and verified. ENTER launches it; CLEAR keeps current slot.");
+                stored_slot_ready=true;return;
             }
             if(!slot_invalidate(INACTIVE_SLOT)){job_failure("Cannot clear inactive slot marker");return;}
             update_handle=slot_prepare(INACTIVE_SLOT,update_record.size);
@@ -1162,9 +1164,11 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
             signal_update(1,update_received,NULL);dirty=true;
         } else if(kind==P_UPDATE_END) {
             if(n||!update_handle||update_received!=update_record.size||(update_crc^0xffffffffUL)!=update_record.crc){job_failure("Update length or checksum failed");return;}
+            note("Verifying complete program checksum...");draw();
             ti_Close(update_handle);update_handle=0;
             if(!slot_check(INACTIVE_SLOT,&update_record)){job_failure("Update readback failed");return;}
-            update_verified=true;note("Program verified. Preparing archive install...");
+            last_progress=clock();
+            update_verified=true;note("Program verified. Waiting for commit...");
             if(update_flow){signal_update(2,update_received,NULL);}
             else {update_install=true;job=JOB_NONE;active_id=0;exiting=true;}
         } else if(kind==P_UPDATE_READY) {
@@ -1280,7 +1284,9 @@ static void service_usb(void) {
         parser_feed(&parser,rx_buf,(size_t)bytes,packet);
         if(exiting)return;
     }
-    if(pi_seen && elapsed(last_status,9000)) {
+    // Verification/flash readback can occupy the CPU for several seconds.
+    // The bounded update progress timeout governs active OTA instead.
+    if(pi_seen && job!=JOB_UPDATE && elapsed(last_status,9000)) {
         pi_seen=ai_ready=false;photo_attached=false;update_checked=false;modern=page_ready=false;
         if(screen==SCREEN_PREVIEW||screen==SCREEN_LIVE) screen=SCREEN_CHAT;
         strcpy(status,"NO PI");update_capable=report_confirmed=false;move_capable=system_capable=power_capable=system_loaded=tools_capable=custom_vision=false;
@@ -1313,7 +1319,7 @@ static void service_usb(void) {
     if(elapsed(last_hello,2000) && tx_pos==tx_len) {
         if(queue_packet(P_HELLO,0,"PI84/1",6)) last_hello=clock();
     }
-    if(job!=JOB_NONE && elapsed(last_progress,100000)) {
+    if(job!=JOB_NONE && elapsed(last_progress,job==JOB_UPDATE?150000:100000)) {
         queue_packet(P_CANCEL,active_id,NULL,0);
         job_failure("Request timed out");
     }
@@ -1579,11 +1585,12 @@ static void press(kb_lkey_t key) {
             doc_scroll=document_move(doc_scroll,key==kb_KeyUp?-1:1,document_max_scroll(document_body(),char_width));
         }
     } else if(screen==SCREEN_UPDATE) {
+        if(stored_slot_ready&&key==kb_KeyEnter){stored_slot_ready=false;launch_stored=true;exiting=true;return;}
         if(key==kb_KeyClear||(key==kb_KeyEnter&&job==JOB_NONE&&!update_wait_restart)){
             if(job==JOB_UPDATE){
                 if(queue_packet(P_CANCEL,active_id,NULL,0))job_failure("Update cancelled. Previous slot retained.");
             }else{
-                update_wait_restart=false;update_auto_blocked=true;screen=SCREEN_CHAT;
+                update_wait_restart=false;update_auto_blocked=true;stored_slot_ready=false;screen=SCREEN_CHAT;
             }
         }
     } else if(screen==SCREEN_PREF) {
@@ -1740,7 +1747,11 @@ int main(void) {
     }
     if(err==USB_SUCCESS) {disconnected();usb_Cleanup();}
     gfx_End();kb_Reset();
-    if(update_install) {
+    if(launch_stored){
+        os_ClrHome();printf("Opening verified slot %c...\n",'A'+INACTIVE_SLOT);
+        int result=os_RunPrgm(slot_program(INACTIVE_SLOT),NULL,0,NULL);
+        printf("Launch error: %d\nPress any key.\n",result);wait_exit_key();
+    } else if(update_install) {
         os_ClrHome();printf("Installing Pi84 update...\nDo not power off.\n");
         // Save intent before flash changes. A RAM reset can lose this optional
         // receipt, but never makes an unverified slot eligible for launch.

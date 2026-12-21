@@ -111,7 +111,9 @@ class CalcOTATests(unittest.TestCase):
             self.assertEqual(self.lib.ti_Write(data,1,len(data),h),len(data))
             offset+=len(data)
             link.ack(calc_ota.ACK_CHUNK,offset)
+        link.receive(p.UPDATE_PROGRESS,9)
         link.receive(p.UPDATE_END,9)
+        link.receive(p.STATUS,0)
         self.lib.ti_Close(h)
         self.assertTrue(self.lib.slot_check(1,ctypes.byref(record)))
         link.ack(calc_ota.ACK_VERIFIED,offset)
@@ -183,7 +185,7 @@ class CalcOTATests(unittest.TestCase):
             self.assertIn(b"Unexpected",link.receive(p.ERROR,9).payload)
             self.assertEqual(self.status(d)["attempt"]["state"],"transfer_failed")
     def test_missing_ack_times_out_and_does_not_send_data(self):
-        with patch.object(calc_ota,"ACK_TIMEOUT",.15), tempfile.TemporaryDirectory() as d,PTY(d) as link:
+        with patch.object(calc_ota,"ACK_BEGIN_TIMEOUT",.15), tempfile.TemporaryDirectory() as d,PTY(d) as link:
             self.request(link)
             self.assertIn(b"timed out",link.receive(p.ERROR,9).payload)
             self.assertEqual(self.status(d)["attempt"]["state"],"transfer_failed")
@@ -210,6 +212,20 @@ class CalcOTATests(unittest.TestCase):
             deadline=time.monotonic()+2
             while not apply.called and time.monotonic()<deadline:time.sleep(.02)
             apply.assert_called_once_with((Path(d),"token"))
+    def test_manual_older_calculator_prefers_newer_signed_pi(self):
+        with tempfile.TemporaryDirectory() as d,PTY(d) as link,patch("pi84.remote_update.check",return_value=("ready",(Path(d),"token"))) as check,patch("pi84.remote_update.apply") as apply:
+            link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,0x303,3))
+            self.assertEqual(link.receive(p.UPDATE_NONE,9).payload,b"RESTART")
+            self.assertFalse(any(f.kind==p.UPDATE_BEGIN for f in link.frames))
+            link.ack(calc_ota.ACK_RESTART)
+            deadline=time.monotonic()+2
+            while not apply.called and time.monotonic()<deadline:time.sleep(.02)
+            check.assert_called_once();apply.assert_called_once_with((Path(d),"token"))
+    def test_manual_older_calculator_falls_back_to_local_if_offline(self):
+        with tempfile.TemporaryDirectory() as d,PTY(d) as link,patch("pi84.remote_update.check",return_value=("offline",None)) as check:
+            self.request(link,running=0x303,flags=3)
+            check.assert_called_once()
+            link.send(p.CANCEL,9)
     def test_auto_no_remote_and_manual_not_configured(self):
         with tempfile.TemporaryDirectory() as d,PTY(d) as link,patch("pi84.remote_update.check",return_value=("disabled",None)) as check:
             link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,VERSION,1))

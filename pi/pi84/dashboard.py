@@ -16,6 +16,7 @@ from . import __version__, providers, groq, system_info
 from .history import History, MAX_ID
 
 CSS="""*{box-sizing:border-box}body{margin:0;background:#0b1420;color:#edf4fa;font:15px system-ui,sans-serif}header,main{max-width:1020px;margin:auto;padding:20px}header{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid #263b50}a{color:#8dded9;text-decoration:none}nav{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:18px}nav a,button,.btn{padding:10px 14px;background:#1c3445;border:1px solid #39576b;border-radius:8px;color:#e5f9f8;font:inherit;display:inline-block}button{cursor:pointer}button.primary,.primary{background:#83dfce;color:#102a32;border:0;font-weight:700}h1{margin:0;font-size:26px}h2{font-size:19px;margin:0 0 14px}h3{font-size:16px}p{line-height:1.5}small,.muted{color:#9db0bf}section,article{background:#142331;border:1px solid #2b4050;border-radius:12px;padding:18px;margin:0 0 14px}label{display:block;margin:12px 0 5px;font-weight:600}input,textarea,select{width:100%;max-width:100%;padding:11px;border:1px solid #496275;background:#0b1722;color:#f1f5f8;border-radius:7px;font:inherit}input[type=checkbox]{width:auto}textarea{min-height:100px;resize:vertical}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.grid section{margin:0}.value{font-size:24px;font-weight:650;overflow-wrap:anywhere}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.row>*{max-width:100%}.row input{flex:1;min-width:120px}.msg{white-space:pre-wrap;overflow-wrap:anywhere;max-width:88%;padding:12px;border-radius:10px;background:#1f3546;margin-bottom:12px}.user{margin-left:auto;background:#294943}.error{color:#ffc4af}.ok{color:#9be8c6}img{width:100%;max-height:420px;object-fit:contain;background:#09121b;border-radius:6px}pre{white-space:pre-wrap;overflow-wrap:anywhere}form{margin:10px 0}button{margin-top:8px}@media(max-width:600px){header,main{padding:14px}nav a{padding:8px}.msg{max-width:100%}}"""
+MAX_PIN_ATTEMPTS=5
 TABS=(("","Overview"),("chats","Conversations"),("photos","Photos"),("favorites","Favorites"),("providers","AI providers"),("preferences","Preferences"),("wifi","Wi-Fi"))
 def esc(x):return html.escape(str(x),quote=True)
 def url(path,**params):return "/"+path+("?" + urlencode(params) if params else "")
@@ -40,7 +41,7 @@ def num(value,maximum=MAX_ID):
 class Dashboard:
     def __init__(self,cfg,network,address,port=8080,*,tls=True,lifetime=1800):
         self.cfg,self.network,self.address=cfg,network,address
-        self.password=secrets.token_hex(8).upper()
+        self.password=f"{secrets.randbelow(1_000_000):06d}"
         self.login_token=secrets.token_urlsafe(24)
         self.deadline=time.monotonic()+lifetime
         self.sessions={}
@@ -74,7 +75,7 @@ class Dashboard:
                 self.send_header("Content-Length",str(len(raw)))
                 self.send_header("Cache-Control","no-store")
                 self.send_header("X-Content-Type-Options","nosniff")
-                self.send_header("Referrer-Policy","no-referrer")
+                self.send_header("Referrer-Policy","same-origin")
                 self.send_header("X-Frame-Options","DENY")
                 self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
                 if cookie is not None:self.send_header("Set-Cookie",cookie)
@@ -89,7 +90,7 @@ class Dashboard:
                 except (KeyError,http.cookies.CookieError):return None,None
                 with owner.lock:return token,owner.sessions.get(token)
             def login_page(self,error=""):
-                b='<section><h2>Sign in</h2><p>Use the temporary password shown in MODE → Local dashboard on the calculator.</p>'+form(owner.login_token,"login",field("Dashboard password","password",typ="password",extra="required autocomplete=off maxlength=40")+button("Sign in","primary"))+'</section>'
+                b='<section><h2>Sign in</h2><p>Enter the six-digit PIN shown in MODE → Local dashboard on the calculator.</p>'+form(owner.login_token,"login",field("Dashboard PIN","password",typ="password",extra='required autocomplete="off" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6"')+button("Sign in","primary"))+'</section>'
                 self.send(layout(b,message=error),401 if error else 200)
             def do_GET(self):
                 if not self.valid_host():self.send(b"Dashboard unavailable.",403,"text/plain");return
@@ -110,7 +111,14 @@ class Dashboard:
                 except (OSError,RuntimeError):
                     self.send(layout("<section>Pi operation unavailable.</section>",True,csrf),503)
             def do_POST(self):
-                if not self.valid_host() or self.path!="/action" or self.headers.get("Origin")!=owner.origin:
+                # Privacy policies can suppress Origin or serialize it as null.
+                # Still reject explicit foreign origins and cross-site browser
+                # requests. All accepted POSTs require an unguessable CSRF token.
+                origin=self.headers.get("Origin")
+                site=self.headers.get("Sec-Fetch-Site")
+                if (not self.valid_host() or self.path!="/action"
+                        or origin not in (None,"null",owner.origin)
+                        or site not in (None,"none","same-origin")):
                     self.send(b"Request rejected.",403,"text/plain");return
                 try:
                     n=int(self.headers.get("Content-Length","0"))
@@ -122,16 +130,18 @@ class Dashboard:
                 action=fields.get("action","")
                 if action=="login":
                     with owner.lock:
-                        valid=(owner.failures<12 and secrets.compare_digest(fields.get("csrf","").encode(),owner.login_token.encode())
-                               and secrets.compare_digest(fields.get("password","").encode(),owner.password.encode()))
+                        # Invalid CSRF submissions cannot consume the PIN budget.
+                        if not secrets.compare_digest(fields.get("csrf","").encode(),owner.login_token.encode()):
+                            self.send(b"Request rejected. Reload the dashboard login page.",403,"text/plain");return
+                        valid=(not owner.expired() and secrets.compare_digest(fields.get("password","").encode(),owner.password.encode()))
                         if not valid:
                             owner.failures+=1
                         else:
-                            owner.failures=0
+                            # Count failures cumulatively for this PIN lifetime.
                             token=secrets.token_urlsafe(32);csrf=secrets.token_urlsafe(24)
                             if len(owner.sessions)>=4:owner.sessions.pop(next(iter(owner.sessions)))
                             owner.sessions[token]=csrf
-                    if not valid:self.login_page("Incorrect password, or too many attempts. Reopen dashboard on calculator.");return
+                    if not valid:self.login_page("Incorrect PIN, or too many attempts. Reopen dashboard on calculator.");return
                     self.send(layout(owner.render("",{},csrf),True,csrf),cookie=f"p84={token}; Path=/; HttpOnly; SameSite=Strict"+("; Secure" if owner.tls else ""));return
                 token,csrf=self.session()
                 if not csrf or not secrets.compare_digest(fields.get("csrf","").encode(),csrf.encode()):
@@ -174,8 +184,8 @@ class Dashboard:
         self.thread.start()
 
     def info(self):
-        return (self.origin+"\nPassword: "+self.password+"\nExpires in "+str(max(0,int((self.deadline-time.monotonic())/60)))+" min.\nSelf-signed HTTPS. SHA256:\n"+self.fingerprint)
-    def expired(self):return time.monotonic()>=self.deadline or self.failures>=12
+        return (self.origin+"\nPIN: "+self.password+"\nExpires in "+str(max(0,int((self.deadline-time.monotonic())/60)))+" min.\nSelf-signed HTTPS. SHA256:\n"+self.fingerprint)
+    def expired(self):return time.monotonic()>=self.deadline or self.failures>=MAX_PIN_ATTEMPTS
     def stop(self):
         self.deadline=0
         self.server.shutdown();self.server.server_close()
