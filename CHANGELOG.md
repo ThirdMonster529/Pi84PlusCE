@@ -1,3 +1,7 @@
+# v0.4.3 — 2026-12-21
+
+Pi84 v0.4.3 is a minimal OTA test release. The version number and release notes have been updated to verify that the dedicated P84UPD updater introduced in v0.4.2 can download, verify, install and launch a new calculator version, and that the Pi updates itself through the signed release process. No new features or settings changes are included; keep your existing P84UPD installed.
+
 # v0.4.2 — 2026-12-21
 
 Pi84 v0.4.2 introduces a dedicated lightweight calculator updater that releases chat memory before receiving a new program. Its animated progress bar displays actual received bytes, verification, installation and reconnect stages. The updater checks free RAM before modifying the inactive A/B slot and retains the working version for recovery. Install P84UPD.8xp once (or via optional native USB sync); older installations can launch it directly, while newer Pi84 versions open it automatically. Existing chats, settings, signed Pi updates and recovery remain intact.

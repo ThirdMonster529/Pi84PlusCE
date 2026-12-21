@@ -2,6 +2,6 @@
 #ifndef PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_DATE "2026-12-21"
-#define PI84_PREVIOUS_VERSION "0.4.1"
-#define PI84_RELEASE_CHANGES "- Dedicated lightweight P84UPD updater exits the chat app before allocating the incoming calculator program, reducing RAM usage.\n\n- Animated progress shows actual received bytes, checksum verification, installation and reconnect stages. RAM is checked before modifying the inactive slot; the working slot is preserved.\n\n- Manual and automatic update checks use the standalone updater. New installations and existing calculators need P84UPD.8xp once. Older versions can start P84UPD directly from the program shell.\n\n- User guide and Latest update explain the new update procedure and recovery."
+#define PI84_PREVIOUS_VERSION "0.4.2"
+#define PI84_RELEASE_CHANGES "- OTA test release. Confirm the Pi and calculator both update to v0.4.3 using the dedicated P84UPD updater from v0.4.2.\n\n- No feature or settings changes. Existing conversations and previous calculator slot remain intact. The User guide and Latest update sections remain available."
 #endif

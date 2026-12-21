@@ -48,6 +48,12 @@ class GuideTests(unittest.TestCase):
         width=self.Width(lambda c:8)
         notes=json.loads((ROOT/"calculator/release_notes.json").read_text())
         body="\n\n".join("- "+c for c in notes["changes"]).encode("ascii")
+        # A small OTA-only release may fit on one screen. Test its real
+        # layout, then use a genuinely long fixture for scroll saturation.
+        actual=self.lib.document_max_scroll(body,width)
+        self.assertEqual(actual,max(0,self.lib.document_lines(body,width)-12))
+        self.assertEqual(self.lib.document_move(0,-1,actual),0)
+        body=(b"Release note: scroll through each long paragraph and stop at the end.\n\n"*20)
         maximum=self.lib.document_max_scroll(body,width)
         self.assertGreater(maximum,0)
         self.assertEqual(self.lib.document_move(0,-1,maximum),0)
