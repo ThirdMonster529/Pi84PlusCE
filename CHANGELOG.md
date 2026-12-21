@@ -1,5 +1,14 @@
 # Pi84 release history
 
+## v0.3.3 — 2026-12-20
+
+- Menu reordering, scrollbar, persistent MODE shortcut, and confirmation before setup.
+- Six persistent color themes, with live preview and unchanged camera palette.
+- More visible chat scrolling and page-boundary indicators.
+- ALPHA rename; 2nd lifts conversations for cross-page reordering, then saves on 2nd or cancels on CLEAR.
+- In-place SQLite ordering migration, new chats at top and existing messages/photos preserved; updated guide and release notes.
+- Existing OTA protocol and signed release format preserved.
+
 ## v0.3.2 — 2026-12-20
 
 Changes compared to v0.3.1:

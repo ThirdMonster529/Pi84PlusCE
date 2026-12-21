@@ -14,7 +14,7 @@ from serial.tools import list_ports
 from . import protocol as p
 from . import camera, groq, update_assets, preferences, calc_ota, remote_update
 from . import __version__
-from .history import History
+from .history import History, LIST_SIZE
 
 LOG = logging.getLogger("pi84.usb")
 
@@ -95,10 +95,17 @@ class Session:
             if notify:notify()
             self.prefs(req)
             self.usage(req)
-        elif kind == p.CHAT_LIST:
-            if len(raw)!=2: raise ValueError("Invalid page.")
-            page=struct.unpack("<H",raw)[0]
-            rows,more=self.store.list(page)
+        elif kind in (p.CHAT_LIST, p.CHAT_MOVE):
+            if kind == p.CHAT_MOVE:
+                if len(raw)!=9 or raw[8] not in (0,1):
+                    raise ValueError("Invalid conversation move.")
+                chat,index,commit=struct.unpack("<IIB",raw)
+                rows,more=self.store.move(chat,index,bool(commit))
+                page=index//LIST_SIZE
+            else:
+                if len(raw)!=2: raise ValueError("Invalid page.")
+                page=struct.unpack("<H",raw)[0]
+                rows,more=self.store.list(page)
             self.emit(p.LIST_BEGIN,req,struct.pack("<HB",page,more),cancel)
             for chat,title,count in rows:
                 self.emit(p.LIST_ROW,req,struct.pack("<II",chat,count)+groq.ascii_text(title).encode("ascii"),cancel)
@@ -228,7 +235,7 @@ class Session:
         error, is_preview = None, False
         terminal = None
         try:
-            if frame.kind in (p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,p.CHAT_DELETE,p.CHAT_CURRENT,p.USAGE_GET) or (frame.kind==p.NEW_CHAT and self.modern):
+            if frame.kind in (p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,p.CHAT_DELETE,p.CHAT_CURRENT,p.USAGE_GET,p.CHAT_MOVE) or (frame.kind==p.NEW_CHAT and self.modern):
                 self.management(frame,cancel)
             elif frame.kind == p.LIVE_STOP:
                 self.close_live()
@@ -368,6 +375,7 @@ class Session:
             self.emit(p.STATUS, payload=self.network.status())
             self.prefs()
             self.emit(p.UPDATE_CAPS,payload=b"\x01")
+            self.emit(p.FEATURES,payload=b"\x01")
             return
         if not self.handshake:
             return
@@ -413,7 +421,7 @@ class Session:
                 self.emit(p.DONE, frame.request)
             elif frame.kind in (p.CHAT, p.CAPTURE, p.IMAGE_CHAT, p.UPDATE_CHECK,
                                 p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,
-                                p.CHAT_DELETE,p.EDIT_CHAT,p.LIVE_FRAME,p.LIVE_STOP,p.CHAT_CURRENT,p.USAGE_GET,p.NEW_CHAT,p.SAVED_PHOTO):
+                                p.CHAT_DELETE,p.EDIT_CHAT,p.LIVE_FRAME,p.LIVE_STOP,p.CHAT_CURRENT,p.USAGE_GET,p.NEW_CHAT,p.SAVED_PHOTO,p.CHAT_MOVE):
                 cancel = threading.Event()
                 self.active = (frame.request, cancel)
                 if frame.kind==p.UPDATE_CHECK:

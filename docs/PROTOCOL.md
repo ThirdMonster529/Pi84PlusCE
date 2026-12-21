@@ -144,3 +144,23 @@ For legacy clients the Pi paces 256-byte chunks at 25 ms plus a short initial
 delay; it cannot know their internal write/archive success, so those transfers
 remain unconfirmed until a later version report or version check. No automatic
 native USB write is allowed to compete with a recent serial install.
+
+## v0.3.3 conversation ordering
+
+The frame format and OTA protocol remain unchanged.
+
+| Kind | Name | Payload |
+|---:|---|---|
+| 24 | CHAT_MOVE | chat ID u32, zero-based global destination index u32, commit u8 (0 preview, 1 commit) |
+| 154 | FEATURES | ID 0, one byte; bit 0 indicates CHAT_MOVE support |
+
+The Pi advertises FEATURES after HELLO. Older clients ignore this unsolicited
+frame; new calculators only offer move mode when the capability is present.
+A CHAT_MOVE response uses the existing LIST_BEGIN, LIST_ROW, and DONE frames,
+returning the destination page (index divided by six). A preview generates the
+prospective order from the persisted list without modifying the database. A
+commit applies the same move in one SQLite transaction. Cancel simply reloads
+the original page using CHAT_LIST. New chats are inserted at the top; opening,
+renaming or replying does not alter their positions. Invalid IDs, destinations,
+or commit flags return ERROR. Chat renaming uses the unchanged CHAT_RENAME.
+The theme setting is local to the calculator, not sent over USB.

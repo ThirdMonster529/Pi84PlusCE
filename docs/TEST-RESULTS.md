@@ -1,49 +1,48 @@
-# Pi84 v0.3.2 validation
+# Pi84 v0.3.3 validation — 2026-12-20
 
 ## Passed on development host
 
-- CE C/C++ Toolchain v15.0 compiled actual P84A, P84B and PI84 .8xp files.
-  Both payloads fit the linker static-memory allocation and the bounded release
-  format. Upstream assembly .note.GNU-stack warnings do not prevent linking.
-- **49 host tests passed**: all 46 v0.3.1 regressions plus 3 documentation/layout tests.
-  They include:
-  - Twelve offline guide topics, conservative fixed-width wrap measurement, bounded scroll movement, and generated release notes/version/date consistency.
-  - The acknowledged OTA test now requests the actual v0.3.2 payload from a simulated v0.3.1 calculator. All core OTA implementation files are byte-for-byte unchanged from v0.3.1.
-  - Complete receiver-paced transfer of the actual compiled calculator payload
-    over a Linux PTY with actual C slot storage functions compiled against the
-    host mock fileioc. No data before begin ACK; every chunk offset and byte
-    count checked; final readback; no commit permission before verification;
-    new slot version and receipt reported over a fresh connection.
-  - Missing/wrong ACK, write rejection, mid-transfer disconnect, preallocation
-    failure, archive failure and metadata failure. Active slot remains intact;
-    no running success is claimed for failure.
-  - Legacy version confirmation, manual vs automatic checks, remote restart
-    only after the calculator acknowledges, request-ID validation, refusing
-    activation during probation, and manual activation followed by simulated
-    probation failure rolling back to previous runtime.
-  - Existing real OpenSSL signing/verification tests, archive tamper rejection,
-    traversal and symlink protection, signed staging and failed-version rollback.
-  - Existing chat, live camera (simulated), saved conversation, edit branch,
-    settings, quota handling, WPA2 configuration and native USB plan tests.
-- Runtime offline self-test, Python/shell syntax, nested archive consistency,
+- CE C/C++ Toolchain v15.0 compiled both real calculator slot binaries and
+  the PI84 launcher. Packaged runtime and TI checksums passed validation.
+  Upstream .note.GNU-stack linker warnings are retained; no compilation failures.
+- All **55 host tests passed**: the previous 49 regressions plus six new
+  ordering, migration, serial move/rename, theme and scrollbar tests.
+  - SQLite migration preserves the old most-recent order, conversation IDs,
+    titles, messages and photos. Chats created by a rolled-back old runtime
+    are placed first when reopening with the new runtime.
+  - Preview moves across three pages do not mutate persistent order.
+    Confirmed moves survive reopening the database. Renaming, selecting and
+    receiving messages do not reorder chats. Deletion/new-chat behavior,
+    invalid IDs/positions and manually chosen names are covered.
+  - Real Linux PTY protocol exercises FEATURES negotiation, CHAT_MOVE preview
+    and commit, CHAT_RENAME, invalid payload rejection and persisted order.
+  - Host C tests cover theme record round trips, archive failure, malformed
+    records, fallback, and bounded scrollbar geometry (including short and
+    long pages and both endpoints).
+  - Existing receiver-paced OTA regression sends the actual v0.3.3 payload
+    to a simulated v0.3.2 calculator, verifies readback and reports the
+    installed version after reconnect. Other tests cover rejected/missing
+    ACKs, interruption, allocation/archive/metadata failures, rollback,
+    signed archive validation, remote restart approval and compatibility.
+  - Existing model/preferences, chat, simulated camera, rate handling,
+    network setup, native USB plan and offline guide tests continue to pass.
+- Existing stable Pi bootstrap and calculator A/B slot handling are unchanged.
+- Offline runtime self-test, source/shell syntax, nested archive validation
   and delivery ZIP integrity checked.
 
-## Not physically tested
+## Physical hardware validation still required
 
-The prior log did not contain calculator-side write/archive diagnostics; the
-exact original hardware failure is unconfirmed. The new flow fixes observed
-protocol and observability weaknesses, not a proven physical root cause.
+No physical Pi Zero W, TI-84 Plus CE, or camera is connected to the development
+host. The binaries compile and the protocol/storage behavior passes mocks and
+PTY tests, but the actual screen, key feel, theme archive/garbage collection,
+USB link and live camera must be checked on the user's hardware.
+Real GitHub OTA additionally requires signing with the user's existing private
+key and publishing the required assets under tag v0.3.3. No private key,
+Wi-Fi credentials or API key are included.
 
-The physical title bar, guide and release notes UI are not rendered on a real TI here. The physical TI-84 Plus CE (OS 5.2.2), archive garbage collection, fileioc
-allocation, real USB transport/re-enumeration, Cesium/CEAshell relaunch and
-actual free RAM still need hardware testing. A host mock does not establish
-hardware compatibility. Real Pi Zero W installation, Wi-Fi/iPhone portal,
-camera/focus, Groq requests and actual signed GitHub deployment also remain
-hardware/account-dependent. Native USB helper is retained from v0.3.0; it was
-compiled/linked against Bookworm TiLP libraries in the previous release but
-has not been tested with a physical calculator. Native auto writes remain
-opt-in. No credentials/private signing keys are included.
-
-To test: back up the calculator, keep the v0.3.1 calculator app installed,
-locally upgrade only the Pi to v0.3.2, then watch real transfer/confirmation logs.
-A separate signed GitHub test requires the pinned public key and signed release assets.
+Suggested hardware checklist: update both devices from v0.3.2 through GitHub;
+verify v0.3.3 and running_confirmed; scroll to bottom of Settings; cancel
+setup and verify Wi-Fi stays connected; preview, save and reopen themes; rename
+a chat with ALPHA; move it across a 6-chat page boundary with 2nd and confirm
+or cancel; restart the Pi and check that confirmed ordering is retained; scroll
+through long chat history and check older/newer arrows.

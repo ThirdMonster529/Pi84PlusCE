@@ -15,6 +15,7 @@
 #include "text.h"
 #include "guide.h"
 #include "release_notes.h"
+#include "ui.h"
 
 #define MSG_COUNT 8
 #define MSG_CAP 3000
@@ -37,10 +38,12 @@
 #define COLOR_WARN 8
 #define COLOR_BAD 9
 #define COLOR_INPUT 10
+#define COLOR_LIFTED 11
+#define COLOR_SHADOW 12
 #define COLOR_TRANSPARENT 255
 
-typedef enum { SCREEN_CHAT, SCREEN_EDIT, SCREEN_PREVIEW, SCREEN_MENU, SCREEN_INFO, SCREEN_PREF, SCREEN_LIST, SCREEN_USAGE, SCREEN_LIVE, SCREEN_TOKEN, SCREEN_UPDATE, SCREEN_GUIDE, SCREEN_RELEASE_NOTES } screen_t;
-typedef enum { JOB_NONE, JOB_CHAT, JOB_CAPTURE, JOB_OTHER, JOB_UPDATE, JOB_PAGE, JOB_LIST, JOB_PREF, JOB_USAGE, JOB_LIVE } job_t;
+typedef enum { SCREEN_CHAT, SCREEN_EDIT, SCREEN_PREVIEW, SCREEN_MENU, SCREEN_INFO, SCREEN_PREF, SCREEN_LIST, SCREEN_USAGE, SCREEN_LIVE, SCREEN_TOKEN, SCREEN_UPDATE, SCREEN_GUIDE, SCREEN_RELEASE_NOTES, SCREEN_THEME, SCREEN_SETUP_CONFIRM } screen_t;
+typedef enum { JOB_NONE, JOB_CHAT, JOB_CAPTURE, JOB_OTHER, JOB_UPDATE, JOB_PAGE, JOB_LIST, JOB_PREF, JOB_USAGE, JOB_LIVE, JOB_RENAME } job_t;
 typedef struct {
     char body[MSG_CAP+1];
     uint16_t len, lines, width, height;
@@ -56,6 +59,11 @@ static bool live_valid, live_exit, live_shutter, saved_photo_view, live_zoom=tru
 static clock_t last_live;
 static bool modern, page_ready, reload_page, page_more, list_more, list_refresh;
 static bool selecting, confirm_delete, menu_from_edit;
+static bool move_capable, moving;
+static uint32_t move_id, move_index, move_origin, move_pending_index, list_focus_id;
+typedef enum { MOVE_IDLE, MOVE_PREVIEW, MOVE_COMMIT } move_job_t;
+static move_job_t move_job;
+static uint8_t theme_index, theme_saved, setup_confirm;
 static uint8_t selected_message, menu_top, pref_row, list_select, list_count;
 static uint8_t guide_topic;
 static uint16_t doc_scroll;
@@ -216,16 +224,23 @@ static void draw_line(const char *body,line_t l,int x,int y,uint8_t color) {
 }
 static void palette(void) {
     static uint16_t p[256];
-    static const uint8_t rgb[][3]={
-        {16,19,25},{32,37,46},{41,47,57},{37,99,235},{248,250,252},
-        {161,174,193},{99,165,255},{74,222,128},{251,191,36},{252,115,115},{52,59,72}
-    };
-    for(uint8_t i=0;i<sizeof rgb/sizeof rgb[0];i++)
-        p[i]=gfx_RGBTo1555(rgb[i][0],rgb[i][1],rgb[i][2]);
+    for(uint8_t i=0;i<UI_COLORS;i++)
+        p[i]=gfx_RGBTo1555(theme_rgb[theme_index][i][0],theme_rgb[theme_index][i][1],theme_rgb[theme_index][i][2]);
     for(uint8_t r=0;r<6;r++) for(uint8_t g=0;g<6;g++) for(uint8_t b=0;b<6;b++)
         p[16+36*r+6*g+b]=gfx_RGBTo1555(r*51,g*51,b*51);
     gfx_SetPalette(p,sizeof p,0);
 }
+static void graphics_start(void) {
+    gfx_Begin();palette();gfx_SetDrawBuffer();
+    gfx_SetTextTransparentColor(COLOR_TRANSPARENT);
+    gfx_SetTextBGColor(COLOR_TRANSPARENT);
+    gfx_SetTextConfig(gfx_text_clip);
+    gfx_SetTextScale(1,1);
+}
+// An archive garbage collection can display a TI-OS confirmation prompt.
+// Restore 16-bit OS graphics before it, then rebuild the UI afterward.
+static void theme_before_gc(void){gfx_End();}
+static void theme_after_gc(void){graphics_start();dirty=true;}
 static void header(const char *title) {
     rect(0,0,320,CHAT_TOP,COLOR_BAR);
     const char *version="v" PI84_VERSION_STR;
@@ -242,14 +257,18 @@ static void header(const char *title) {
     line_t t=text_line(title,(uint16_t)strlen(title),0,title_width,char_width);
     draw_line(title,t,9,9,COLOR_WHITE);
 }
+static void draw_scrollbar(int x,int y,int height,uint32_t total,uint32_t visible,uint32_t position) {
+    scrollbar_t thumb=scrollbar_geometry((uint16_t)height,total,visible,position);
+    rounded(x,y,6,height,COLOR_INPUT);
+    rect(x,y+thumb.offset,6,thumb.length,COLOR_FOCUS);
+}
 static void draw_chat(void) {
     clamp_scroll();
-    gfx_SetClipRegion(0,CHAT_TOP,315,CHAT_BOTTOM);
+    gfx_SetClipRegion(0,CHAT_TOP,311,CHAT_BOTTOM);
     int y=CHAT_TOP+7-scroll;
     if(!count) {
         text_at("Start a conversation",99,79,COLOR_WHITE);
         text_at("Select message or camera.",76,96,COLOR_MUTED);
-        text_at("MODE: settings",111,114,COLOR_MUTED);
     }
     for(uint8_t i=0;i<count;i++) {
         message_t *m=&messages[i];
@@ -274,15 +293,15 @@ static void draw_chat(void) {
     }
     gfx_SetClipRegion(0,0,320,240);
     if(modern) {
-        char h[39]; snprintf(h,sizeof h,"%s / %s",prefs.model==0?"GPT-OSS":prefs.model==1?"Qwen":"Custom",effort_names[prefs.effort]);
+        char h[48]; snprintf(h,sizeof h,"MODE: Menu | %s/%s",prefs.model==0?"GPT":prefs.model==1?"Qwen":"Custom",effort_names[prefs.effort]);
         header(h);
-    } else header("Pi84");
-    int max=max_scroll();
-    if(max>0) {
-        rect(316,CHAT_TOP+2,2,CHAT_H-4,COLOR_INPUT);
-        int thumb=(CHAT_H-4)*CHAT_H/content_height(); if(thumb<12) thumb=12;
-        rect(316,CHAT_TOP+2+(int)((long)scroll*(CHAT_H-4-thumb)/max),2,thumb,COLOR_MUTED);
-    }
+    } else header("MODE: Menu");
+    // The thumb shows the position within the loaded page. Older/newer
+    // page arrows remain visible even when this page fits on screen.
+    int top=CHAT_TOP+3,bottom=CHAT_BOTTOM-3;
+    if(modern&&page_more){gfx_SetColor(COLOR_FOCUS);gfx_FillTriangle(313,top+5,319,top+5,316,top);top+=8;}
+    if(modern&&page_num>0){gfx_SetColor(COLOR_FOCUS);gfx_FillTriangle(313,bottom-5,319,bottom-5,316,bottom);bottom-=8;}
+    draw_scrollbar(313,top,bottom-top,content_height(),CHAT_H,scroll);
     rect(0,CHAT_BOTTOM,320,30,COLOR_BAR);
     rounded(5,215,30,20,COLOR_INPUT);
     if(selection==0) outline(5,214,30,22,COLOR_FOCUS);
@@ -362,23 +381,65 @@ static void draw_edit(void) {
     rect(0,CHAT_BOTTOM,320,30,COLOR_BAR);
     footer_button(5,310,rename_id?"ENTER: save name":edit_id?"ENTER: resend as new branch":photo_attached?"ENTER: send photo + message":"ENTER: send message",true);
 }
-static const char *menu_items[]={"Connection information","Start Wi-Fi / API setup","Saved conversations","AI settings","Token limit","Token / rate usage","New conversation","Check calculator update","User guide","Latest update","Exit Pi84"};
-#define MENU_COUNT (sizeof menu_items/sizeof menu_items[0])
-#define MENU_EXIT (MENU_COUNT-1)
+typedef enum {
+    MENU_EXIT, MENU_INFO, MENU_SAVED, MENU_NEW, MENU_AI, MENU_THEME,
+    MENU_GUIDE, MENU_UPDATE, MENU_LATEST, MENU_TOKEN, MENU_USAGE, MENU_SETUP, MENU_COUNT
+} menu_item_t;
+static const char *const menu_items[MENU_COUNT]={
+    "Exit Pi84","Connection information","Saved conversations","New conversation",
+    "AI settings","Themes","User guide","Check for update","Latest update",
+    "Token limit","Token / rate usage","Start Wi-Fi / API setup"
+};
+#define MENU_VISIBLE 6
+static bool menu_available(uint8_t i) {
+    if(menu_from_edit&&i!=MENU_AI&&i!=MENU_THEME&&i!=MENU_GUIDE&&i!=MENU_LATEST&&i!=MENU_TOKEN&&i!=MENU_USAGE)return false;
+    if(!modern&&(i==MENU_AI||i==MENU_SAVED||i==MENU_TOKEN||i==MENU_USAGE))return false;
+    return true;
+}
 static void draw_menu(void) {
     header("Settings");
     if(menu_select<menu_top)menu_top=menu_select;
-    if(menu_select>=menu_top+6)menu_top=menu_select-5;
-    for(uint8_t j=0;j<6&&menu_top+j<MENU_COUNT;j++) {
+    if(menu_select>=menu_top+MENU_VISIBLE)menu_top=menu_select-(MENU_VISIBLE-1);
+    for(uint8_t j=0;j<MENU_VISIBLE&&menu_top+j<MENU_COUNT;j++) {
         uint8_t i=menu_top+j;
-        int y=32+j*28; rounded(10,y,300,25,COLOR_AI);
-        if(menu_select==i) outline(10,y,300,25,COLOR_FOCUS);
-        text_at(menu_items[i],21,y+9,(modern||i<2||i>5)?COLOR_WHITE:COLOR_MUTED);
+        int y=32+j*28;rounded(10,y,291,25,COLOR_AI);
+        if(menu_select==i)outline(10,y,291,25,COLOR_FOCUS);
+        text_at(menu_items[i],21,y+9,menu_available(i)?COLOR_WHITE:COLOR_MUTED);
     }
+    draw_scrollbar(309,32,165,MENU_COUNT,MENU_VISIBLE,menu_top);
     if(notice[0])wrap_at(notice,12,203,296,COLOR_WARN,1);
     text_at("UP/DOWN  ENTER  CLEAR: back",12,224,COLOR_MUTED);
     char page[14];snprintf(page,sizeof page,"%u/%u",(unsigned)menu_select+1,(unsigned)MENU_COUNT);
     text_at(page,308-(int)gfx_GetStringWidth(page),224,COLOR_MUTED);
+}
+static void draw_setup_confirm(void) {
+    header("Wi-Fi / API setup");
+    rounded(8,43,304,150,COLOR_AI);
+    text_at("Start setup?",18,56,COLOR_WHITE);
+    wrap_at("Are you sure? The Pi will disconnect from its current Wi-Fi and activate its setup hotspot.",18,76,282,COLOR_WARN,5);
+    wrap_at("Your saved conversations will not be deleted.",18,132,282,COLOR_WHITE,3);
+    if(notice[0])wrap_at(notice,16,198,288,COLOR_WARN,1);
+    footer_button(9,147,"Cancel",setup_confirm==0);
+    footer_button(164,147,"Start setup",setup_confirm==1);
+}
+static void draw_theme(void) {
+    header("Themes");
+    text_at("Choose your background and text colors",12,35,COLOR_MUTED);
+    rounded(8,51,304,28,COLOR_INPUT);
+    text_at("<",19,61,COLOR_FOCUS);
+    text_at(theme_names[theme_index],160-(int)gfx_GetStringWidth(theme_names[theme_index])/2,61,COLOR_WHITE);
+    text_at(">",294,61,COLOR_FOCUS);
+    rounded(8,86,304,104,COLOR_BAR);
+    rounded(15,94,213,29,COLOR_AI);
+    text_at("Hi! How can I help?",25,105,COLOR_WHITE);
+    rounded(95,132,209,29,COLOR_USER);
+    text_at("This is my new theme.",104,143,COLOR_WHITE);
+    text_at("Preview",17,173,COLOR_MUTED);
+    char n[20];snprintf(n,sizeof n,"%u / %u",(unsigned)theme_index+1,THEME_COUNT);
+    text_at(n,300-(int)gfx_GetStringWidth(n),173,COLOR_MUTED);
+    if(notice[0])wrap_at(notice,12,196,296,COLOR_WARN,2);
+    else text_at("LEFT/RIGHT: preview   2nd: default",12,203,COLOR_MUTED);
+    text_at("ENTER: save    CLEAR: cancel/back",12,225,COLOR_MUTED);
 }
 static void wrap_at(const char *text,int x,int y,int width,uint8_t col,uint8_t lines) {
     uint16_t pos=0,len=(uint16_t)strlen(text);
@@ -474,19 +535,33 @@ static void draw_token(void) {
     text_at("LEFT/RIGHT  ENTER save  CLEAR back",20,224,COLOR_MUTED);
 }
 static void draw_list(void) {
-    header("Saved conversations");
+    header(moving?"Move conversation":"Saved conversations");
     rounded(8,30,304,22,COLOR_AI);
-    if(list_select==0)outline(8,30,304,22,COLOR_FOCUS);
-    text_at("+ New conversation",16,37,COLOR_FOCUS);
+    if(list_select==0&&!moving)outline(8,30,304,22,COLOR_FOCUS);
+    text_at("+ New conversation",16,37,moving?COLOR_MUTED:COLOR_FOCUS);
     for(uint8_t i=0;i<list_count;i++) {
         int y=55+i*25;
-        rounded(8,y,304,23,COLOR_AI);
-        if(list_select==i+1)outline(8,y,304,23,COLOR_FOCUS);
+        bool lifted=moving&&chat_rows[i].id==move_id;
+        if(lifted) {
+            rounded(10,y+3,304,23,COLOR_SHADOW);
+            rounded(6,y-1,304,23,COLOR_LIFTED);
+            outline(6,y-1,304,23,COLOR_FOCUS);
+        } else {
+            rounded(8,y,304,23,COLOR_AI);
+            if(list_select==i+1&&!moving)outline(8,y,304,23,COLOR_FOCUS);
+        }
         char title[41];uint8_t n=0;unsigned w=0;
-        while(chat_rows[i].title[n]&&n<40&&w+char_width(chat_rows[i].title[n])<223){w+=char_width(chat_rows[i].title[n]);title[n]=chat_rows[i].title[n];n++;}
+        while(n<40&&chat_rows[i].title[n]&&w+char_width(chat_rows[i].title[n])<220){w+=char_width(chat_rows[i].title[n]);title[n]=chat_rows[i].title[n];n++;}
         title[n]=0;text_at(title,16,y+7,COLOR_WHITE);
-        char cnt[24];snprintf(cnt,sizeof cnt,"%lu",(unsigned long)chat_rows[i].count);
-        text_at(cnt,300-(int)gfx_GetStringWidth(cnt),y+7,COLOR_MUTED);
+        if(lifted){
+            // Bright up/down markers, never over the title or message count.
+            gfx_SetColor(COLOR_FOCUS);
+            if(move_index>0)gfx_FillTriangle(287,y+6,299,y+6,293,y+1);
+            if(list_select<list_count||list_more)gfx_FillTriangle(287,y+13,299,y+13,293,y+18);
+        }else {
+            char cnt[24];snprintf(cnt,sizeof cnt,"%lu",(unsigned long)chat_rows[i].count);
+            text_at(cnt,300-(int)gfx_GetStringWidth(cnt),y+7,COLOR_MUTED);
+        }
     }
     if(confirm_delete) {
         rect(6,193,308,45,COLOR_BAR);
@@ -495,9 +570,14 @@ static void draw_list(void) {
     } else {
         char page[35];snprintf(page,sizeof page,"Page %u %s",(unsigned)list_page+1,list_more?">":"");
         if(notice[0])wrap_at(notice,10,208,300,COLOR_WARN,1);
-        else text_at(page,10,208,COLOR_MUTED);
-        text_at("ENTER open  2nd rename  DEL delete",13,221,COLOR_MUTED);
-        text_at("LEFT/RIGHT page   CLEAR back",36,232,COLOR_MUTED);
+        else text_at(job==JOB_LIST?"Loading conversations...":page,10,208,COLOR_MUTED);
+        if(moving){
+            text_at("UP/DOWN: move across pages",12,221,COLOR_FOCUS);
+            text_at("2nd: confirm   CLEAR: cancel",12,232,COLOR_MUTED);
+        }else{
+            text_at("ENTER open  ALPHA rename  DEL delete",12,221,COLOR_MUTED);
+            text_at(move_capable?"2nd move  LEFT/RIGHT page  CLEAR back":"LEFT/RIGHT page   CLEAR back",12,232,COLOR_MUTED);
+        }
     }
 }
 static uint32_t retry_left(void) {
@@ -600,6 +680,8 @@ static void draw(void) {
         case SCREEN_TOKEN:draw_token();break;
         case SCREEN_UPDATE:draw_update();break;
         case SCREEN_GUIDE:case SCREEN_RELEASE_NOTES:draw_document();break;
+        case SCREEN_THEME:draw_theme();break;
+        case SCREEN_SETUP_CONFIRM:draw_setup_confirm();break;
     }
     gfx_SwapDraw();
     dirty=false;last_draw=clock();
@@ -631,6 +713,20 @@ static bool go_list(uint16_t page) {
     return true;
 }
 static void put32(uint8_t *b,uint32_t v){for(uint8_t i=0;i<4;i++)b[i]=(uint8_t)(v>>(8*i));}
+static bool request_move(uint32_t target,bool commit) {
+    if(target/6>65535UL)return false;
+    uint8_t b[9];put32(b,move_id);put32(b+4,target);b[8]=commit?1:0;
+    if(!begin(P_CHAT_MOVE,b,sizeof b,JOB_LIST))return false;
+    move_pending_index=target;move_job=commit?MOVE_COMMIT:MOVE_PREVIEW;
+    list_focus_id=move_id;
+    return true;
+}
+static void cancel_move(void) {
+    list_focus_id=move_id;
+    list_page=(uint16_t)(move_origin/6);
+    moving=false;move_job=MOVE_IDLE;list_refresh=true;
+    note("Move cancelled");
+}
 static bool open_chat(uint32_t chat) {
     uint8_t data[4];put32(data,chat);
     if(!begin(P_CHAT_OPEN,data,4,JOB_PAGE))return false;
@@ -678,6 +774,11 @@ static void job_failure(const char *why) {
         append_reply((const uint8_t*)why,(uint16_t)strlen(why));
     }
     if(job==JOB_PAGE)page_ready=true;
+    if(job==JOB_LIST&&moving){
+        // A preview never alters storage. A failed commit may have received
+        // its last frame late; reload the authoritative saved order.
+        cancel_move();
+    }
     saved_photo_view=false;
     job=JOB_NONE;active_id=0;preview_started=false;preview_received=0;
     page_receiving=false;incoming_len=0;
@@ -691,6 +792,8 @@ static void disconnected(void) {
     setup_ssid[0]=setup_password[0]=0;
     strcpy(status,"NO USB");strcpy(detail,"Waiting for Pi");
     if(job!=JOB_NONE) job_failure(job==JOB_UPDATE?"USB disconnected before update completed.":"USB disconnected");
+    if(moving)cancel_move();
+    move_capable=false;
     update_capable=report_confirmed=update_signal_pending=false;
     if(update_wait_restart){screen=SCREEN_UPDATE;note("Pi restarting; waiting for connection...");}
     if(screen==SCREEN_PREVIEW||screen==SCREEN_LIVE) screen=SCREEN_CHAT;
@@ -735,6 +838,11 @@ static void status_packet(const uint8_t *data,uint16_t n) {
 static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
     if(kind==P_STATUS && id==0) { status_packet(data,n);return; }
     if(kind==P_UPDATE_CAPS&&id==0&&n==1&&data[0]==1){update_capable=true;return;}
+    if(kind==P_FEATURES&&id==0&&n==1){
+        bool capable=(data[0]&1)!=0;
+        if(move_capable!=capable){move_capable=capable;dirty=true;}
+        return;
+    }
     if(kind==P_UPDATE_REPORT_OK&&id==0){report_confirmed=true;return;}
     if(kind==P_PREF_STATE&&n==5&&(id==0||id==active_id)) {
         uint16_t limit=(uint16_t)(data[2]|((uint16_t)data[3]<<8));
@@ -848,6 +956,23 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
     if(kind==P_CHUNK && job==JOB_CHAT) append_reply(data,n);
     else if(kind==P_DONE && job!=JOB_CAPTURE) {
         if(job==JOB_PREF) {draft=prefs;note(prefs.model==0?"Saved. Camera disabled.":"Settings saved");}
+        if(job==JOB_RENAME) {
+            list_focus_id=rename_id;rename_id=0;list_refresh=true;screen=SCREEN_LIST;
+            note("Conversation renamed");
+        }
+        if(job==JOB_LIST) {
+            if(list_focus_id){
+                list_select=0;
+                for(uint8_t i=0;i<list_count;i++)if(chat_rows[i].id==list_focus_id){list_select=i+1;break;}
+                list_focus_id=0;
+            }
+            if(move_job!=MOVE_IDLE) {
+                move_index=move_pending_index;
+                if(!list_select){moving=false;list_refresh=true;note("Conversation list changed. Reloading.");}
+                else if(move_job==MOVE_COMMIT){moving=false;note("Order saved");}
+                move_job=MOVE_IDLE;
+            }
+        }
         if(job==JOB_PAGE) {page_ready=true;page_receiving=false;reload_page=false;photo_attached=false;clamp_scroll();}
         if(job==JOB_CHAT) {
             if(modern){reload_page=true;page_newer=false;}
@@ -899,7 +1024,8 @@ static void service_usb(void) {
     if(pi_seen && elapsed(last_status,9000)) {
         pi_seen=ai_ready=false;photo_attached=false;update_checked=false;modern=page_ready=false;
         if(screen==SCREEN_PREVIEW||screen==SCREEN_LIVE) screen=SCREEN_CHAT;
-        strcpy(status,"NO PI");update_capable=report_confirmed=false;
+        strcpy(status,"NO PI");update_capable=report_confirmed=false;move_capable=false;
+        if(moving)cancel_move();
         if(job!=JOB_NONE) job_failure("Pi stopped responding");
         dirty=true;
     }
@@ -955,7 +1081,7 @@ static void send_input(void) {
     if(rename_id) {
         if(!input_len)return;
         put32(data,rename_id);memcpy(data+4,input,input_len);
-        if(begin(P_CHAT_RENAME,data,input_len+4,JOB_OTHER)){rename_id=0;list_refresh=true;screen=SCREEN_LIST;}
+        begin(P_CHAT_RENAME,data,input_len+4,JOB_RENAME);
         return;
     }
     if(!input_len&&!photo_attached&&!edit_photo)return;
@@ -1039,22 +1165,50 @@ static void press(kb_lkey_t key) {
     } else if(screen==SCREEN_MENU) {
         if(key==kb_KeyUp&&menu_select)menu_select--;
         else if(key==kb_KeyDown&&menu_select<MENU_COUNT-1)menu_select++;
-        else if(key==kb_KeyClear||key==kb_KeyMode){screen=menu_from_edit?SCREEN_EDIT:SCREEN_CHAT;menu_from_edit=false;}
+        else if(key==kb_KeyClear||key==kb_KeyMode){screen=menu_from_edit?SCREEN_EDIT:SCREEN_CHAT;menu_from_edit=false;notice[0]=0;}
         else if(key==kb_KeyEnter&&job==JOB_NONE) {
-            if(menu_from_edit&&(menu_select<3||(menu_select>5&&menu_select!=8&&menu_select!=9))){note("Close editor first");return;}
-            if(menu_select==0)screen=SCREEN_INFO;
-            else if(menu_select==1){if(begin(P_SETUP,NULL,0,JOB_OTHER)){screen=SCREEN_INFO;note("Starting setup");}}
-            else if(menu_select==2&&modern&&!photo_attached&&!menu_from_edit)go_list(0);
-            else if(menu_select==3&&modern){draft=prefs;pref_row=0;screen=SCREEN_PREF;}
-            else if(menu_select==4&&modern){draft=prefs;screen=SCREEN_TOKEN;}
-            else if(menu_select==5&&modern){usage_loaded=false;if(begin(P_USAGE_GET,NULL,0,JOB_USAGE))screen=SCREEN_USAGE;}
-            else if(menu_select==6) {
-                if(photo_attached||menu_from_edit){note("Close editor first");return;}
-                if(begin(P_NEW_CHAT,NULL,0,modern?JOB_PAGE:JOB_OTHER)){count=0;scroll=0;follow=true;screen=SCREEN_CHAT;menu_from_edit=false;}
-            } else if(menu_select==7){update_auto_blocked=false;update_wait_restart=false;check_update(true);}
-            else if(menu_select==8){guide_topic=0;doc_scroll=0;notice[0]=0;screen=SCREEN_GUIDE;}
-            else if(menu_select==9){doc_scroll=0;notice[0]=0;screen=SCREEN_RELEASE_NOTES;}
-            else if(menu_select==MENU_EXIT)exiting=true;
+            notice[0]=0;
+            if(!menu_available(menu_select)){note(menu_from_edit?"Close editor first":"Connect Pi to use this option");return;}
+            switch(menu_select){
+                case MENU_EXIT:exiting=true;break;
+                case MENU_INFO:screen=SCREEN_INFO;break;
+                case MENU_SETUP:setup_confirm=0;screen=SCREEN_SETUP_CONFIRM;break;
+                case MENU_SAVED:
+                    if(!photo_attached){list_focus_id=0;moving=false;move_job=MOVE_IDLE;list_refresh=false;go_list(0);}
+                    else note("Discard attached photo first");
+                    break;
+                case MENU_NEW:
+                    if(photo_attached){note("Discard attached photo first");break;}
+                    if(begin(P_NEW_CHAT,NULL,0,modern?JOB_PAGE:JOB_OTHER)){count=0;scroll=0;follow=true;screen=SCREEN_CHAT;menu_from_edit=false;}
+                    break;
+                case MENU_AI:draft=prefs;pref_row=0;screen=SCREEN_PREF;break;
+                case MENU_THEME:theme_saved=theme_index;screen=SCREEN_THEME;break;
+                case MENU_TOKEN:draft=prefs;screen=SCREEN_TOKEN;break;
+                case MENU_USAGE:usage_loaded=false;if(begin(P_USAGE_GET,NULL,0,JOB_USAGE))screen=SCREEN_USAGE;break;
+                case MENU_UPDATE:update_auto_blocked=false;update_wait_restart=false;check_update(true);break;
+                case MENU_GUIDE:guide_topic=0;doc_scroll=0;screen=SCREEN_GUIDE;break;
+                case MENU_LATEST:doc_scroll=0;screen=SCREEN_RELEASE_NOTES;break;
+                default:break;
+            }
+        }
+    } else if(screen==SCREEN_SETUP_CONFIRM) {
+        if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_MENU;notice[0]=0;}
+        else if(key==kb_KeyLeft||key==kb_KeyRight)setup_confirm^=1;
+        else if(key==kb_KeyEnter){
+            if(!setup_confirm){screen=SCREEN_MENU;notice[0]=0;}
+            else if(begin(P_SETUP,NULL,0,JOB_OTHER)){screen=SCREEN_INFO;note("Starting setup");}
+        }
+    } else if(screen==SCREEN_THEME) {
+        if(key==kb_KeyClear||key==kb_KeyMode){theme_index=theme_saved;palette();screen=SCREEN_MENU;notice[0]=0;}
+        else if(key==kb_KeyEnter){
+            theme_saved=theme_index;
+            ti_SetGCBehavior(theme_before_gc,theme_after_gc);
+            bool saved=theme_save(theme_index);
+            ti_SetGCBehavior(NULL,NULL);
+            note(saved?"Theme saved":"Theme active; could not archive setting");
+        }else if(key==kb_KeyLeft||key==kb_KeyRight||key==kb_Key2nd){
+            theme_index=key==kb_Key2nd?0:(uint8_t)((theme_index+THEME_COUNT+(key==kb_KeyRight?1:-1))%THEME_COUNT);
+            palette();notice[0]=0;
         }
     } else if(screen==SCREEN_GUIDE||screen==SCREEN_RELEASE_NOTES) {
         if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_MENU;doc_scroll=0;}
@@ -1099,6 +1253,17 @@ static void press(kb_lkey_t key) {
         }
     } else if(screen==SCREEN_LIST) {
         if(job!=JOB_NONE)return;
+        if(list_refresh){
+            if(key==kb_KeyClear||key==kb_KeyMode){list_refresh=false;list_focus_id=0;screen=SCREEN_CHAT;}
+            return;
+        }
+        if(moving) {
+            if(key==kb_KeyClear||key==kb_KeyMode){cancel_move();return;}
+            if(key==kb_Key2nd){request_move(move_index,true);return;}
+            if(key==kb_KeyUp&&move_index>0)request_move(move_index-1,false);
+            else if(key==kb_KeyDown&&(list_select<list_count||list_more))request_move(move_index+1,false);
+            return;
+        }
         if(confirm_delete) {
             if(key==kb_KeyClear)confirm_delete=false;
             else if(key==kb_KeyEnter&&list_select&&list_select<=list_count) {
@@ -1113,7 +1278,13 @@ static void press(kb_lkey_t key) {
         else if(key==kb_KeyRight&&list_more&&list_page<65535)go_list(list_page+1);
         else if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_CHAT;}
         else if(key==kb_KeyDel&&list_select)confirm_delete=true;
-        else if(key==kb_Key2nd&&list_select){open_edit();rename_id=chat_rows[list_select-1].id;strcpy(input,chat_rows[list_select-1].title);cursor=input_len=strlen(input);}
+        else if(key==kb_KeyAlpha&&list_select){open_edit();rename_id=chat_rows[list_select-1].id;strcpy(input,chat_rows[list_select-1].title);cursor=input_len=strlen(input);}
+        else if(key==kb_Key2nd&&list_select){
+            if(!move_capable){note("Update Pi software to move conversations");return;}
+            moving=true;move_id=chat_rows[list_select-1].id;
+            move_origin=move_index=(uint32_t)list_page*6+list_select-1;
+            move_job=MOVE_IDLE;notice[0]=0;
+        }
         else if(key==kb_KeyEnter) {
             if(list_select)open_chat(chat_rows[list_select-1].id);
             else if(begin(P_NEW_CHAT,NULL,0,JOB_PAGE)){screen=SCREEN_CHAT;page_ready=false;}
@@ -1143,9 +1314,10 @@ static void press(kb_lkey_t key) {
             else {drop_photo();screen=SCREEN_CHAT;}
         }
     } else if(screen==SCREEN_EDIT) {
+        if(job==JOB_RENAME)return;
         if(key==kb_KeyEnter) send_input();
         else if(key==kb_KeyClear){if(photo_attached) drop_photo();screen=rename_id?SCREEN_LIST:SCREEN_CHAT;rename_id=edit_id=0;edit_photo=false;}
-        else if(key==kb_KeyMode&&!rename_id&&!edit_id){screen=SCREEN_MENU;menu_from_edit=true;menu_select=3;menu_top=0;}
+        else if(key==kb_KeyMode&&!rename_id&&!edit_id){screen=SCREEN_MENU;menu_from_edit=true;menu_select=MENU_AI;menu_top=0;}
         else if(key==kb_KeyLeft){if(cursor) cursor--;}
         else if(key==kb_KeyRight){if(cursor<input_len)cursor++;}
         else if(key==kb_KeyUp)cursor=0;
@@ -1191,11 +1363,7 @@ int main(void) {
             note("Pi84 update running successfully.");
         }
     }
-    gfx_Begin();palette();gfx_SetDrawBuffer();
-    gfx_SetTextTransparentColor(COLOR_TRANSPARENT);
-    gfx_SetTextBGColor(COLOR_TRANSPARENT);
-    gfx_SetTextConfig(gfx_text_clip);
-    gfx_SetTextScale(1,1);
+    theme_saved=theme_index=theme_load();graphics_start();
     usb_error_t err=usb_Init(usb_event,NULL,srl_GetCDCStandardDescriptors(),USB_DEFAULT_INIT_FLAGS);
     if(err!=USB_SUCCESS) {strcpy(status,"USB ERROR");note("USB init failed - relaunch");}
     kb_lkey_t previous=0;clock_t repeat=clock();bool repeating=false;

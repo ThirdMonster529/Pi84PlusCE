@@ -2,6 +2,6 @@
 #ifndef PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_DATE "2026-12-20"
-#define PI84_PREVIOUS_VERSION "0.3.1"
-#define PI84_RELEASE_CHANGES "- Normal top bars show the actual running calculator version next to the connection status, not the Pi's version.\n\n- Added an offline User guide in Settings with 12 topics, key controls, model and token advice, camera, chats, setup, OTA and recovery.\n\n- Added Latest update in Settings with this release's date and changes since v0.3.1.\n\n- Kept all chat, camera, Wi-Fi and receiver-paced OTA features from v0.3.1. This is a new build for testing the existing OTA protocol."
+#define PI84_PREVIOUS_VERSION "0.3.2"
+#define PI84_RELEASE_CHANGES "- Reordered Settings: Exit first, New conversation below Saved conversations, User guide and Check for update above token options, and Wi-Fi / API setup last.\n\n- Added a visible Settings scrollbar, a wider chat scrollbar with older/newer page indicators, and a persistent MODE: Menu shortcut in the chat header.\n\n- Added a cancel-first confirmation before starting Wi-Fi / API setup.\n\n- Added six live-preview Themes with different backgrounds and text colors. ENTER saves the theme on the calculator; CLEAR restores the last saved theme.\n\n- ALPHA renames saved conversations in the text editor. 2nd lifts a selected conversation with brighter colors, a shadow and arrow indicators. UP/DOWN moves it across pages; 2nd saves and CLEAR cancels. Existing conversations retain their order on migration and new ones appear at the top.\n\n- Updated the User guide and Latest update screens. The signed Pi-to-calculator OTA protocol is unchanged."
 #endif

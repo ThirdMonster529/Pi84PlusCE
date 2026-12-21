@@ -1,21 +1,22 @@
-# Pi84 v0.3.2 — TI-84 Plus CE AI chat
+# Pi84 v0.3.3 — TI-84 Plus CE AI chat
 
 A native calculator chat application and lightweight Raspberry Pi gateway for Groq. Pi84 uses the calculator as its user interface; **the AI inference runs at Groq, not on the Pi or calculator**.
 
-## v0.3.2 — December 20, 2026
+## v0.3.3 — December 20, 2026
 
-Compared with v0.3.1:
+Compared with v0.3.2:
 
-- The normal top bar shows the actual compiled calculator app version next to its connection status.
-- MODE → **User guide** opens 12 offline topics covering the existing features and controls. LEFT/RIGHT switches topics, UP/DOWN scrolls, CLEAR returns to Settings.
-- MODE → **Latest update** shows the build's release date (2026-12-20), version and changes relative to v0.3.1. UP/DOWN scrolls the notes.
-- The v0.3.1 receiver-paced transfer, install receipts, signature trust and A/B update implementation are unchanged. This release is intended for the first physical v0.3.1 → v0.3.2 OTA test.
+- Reorganized the scrollable settings menu with **Exit Pi84** first and **Start Wi-Fi / API setup** last. Confirm setup explicitly before starting it.
+- Permanent **MODE: Menu** hint in the chat header and a wider chat scrollbar, with arrows indicating additional history pages.
+- **Themes**: Classic dark, Light paper, Midnight blue, Forest green, Lavender, Amber terminal. Preview with LEFT/RIGHT, 2nd restores the default preview, ENTER saves the theme in the calculator's archived P84THEME AppVar, CLEAR restores the last confirmed theme. Photo palette is unchanged.
+- **Saved conversations**: ALPHA opens the existing title editor; 2nd visually lifts a conversation, UP/DOWN previews a move across pages, 2nd commits and CLEAR cancels. Existing chats retain their initial order, new chats start at the top, and replies/opening/renaming do not reorder them.
+- The offline User guide and Latest update document current controls and release date. Signed GitHub and receiver-paced A/B OTA behavior is unchanged.
 
-### Test the actual calculator OTA
+### Test signed GitHub-to-Pi-to-calculator OTA (recommended for upgrades)
 
-Leave the calculator on v0.3.1. Install **only the Pi folder** using the upgrade instructions below. Do not send the new calculator files with TI Connect CE yet. Start the service, connect the calculator, and open the existing app. Watch `sudo journalctl -u pi84 -f`; the app may update automatically, or select MODE → Check calculator update while idle. A successful test shows `v0.3.2` in the calculator top bar and `running_confirmed` in the diagnostic journal. Keep the previous working slot. If the transfer reports insufficient space or another error, do not keep retrying; record the message and use the recovery instructions.
+If both devices already run v0.3.2 and the repository/public key are configured, **do not install this version manually first**. Extract this package on your computer, sign its supplied runtime using your existing private key, publish the three files in publish/ as assets on GitHub release tag **v0.3.3**, and mark the release Latest. Keep the private key outside your repository. In the old calculator app choose MODE → Check calculator update. Watch `sudo journalctl -u pi84 -f`. The backend should stage, restart, pass probation, and send the new calculator slot. Success means v0.3.3 in the top bar and running_confirmed in the Pi journal.
 
-This local-USB test does not require GitHub signing configuration. A test of the full GitHub-to-Pi-to-calculator chain does require publishing the signed assets and configuring the pinned public key.
+For a local USB-only OTA test instead, upgrade only the Pi folder and keep the calculator on v0.3.2 until it receives the new slot automatically. Back up the calculator and database first; do not keep retrying a failed archive/transfer without checking the diagnostic.
 
 ## Retained v0.3.1 OTA repair
 
@@ -85,9 +86,9 @@ No SD-card reflash is required. Back up your calculator with TI Connect CE, and 
    cat /opt/pi84-current/VERSION
    ```
 
-   Expected version: 0.3.2. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
+   Expected version: 0.3.3. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
 
-4. For the v0.3.2 OTA test, keep the v0.3.1 calculator app installed. Open it with the Pi connected and watch the SSH log. Select MODE → Check calculator update if needed. Confirm the new version in the top bar and `running_confirmed` in the Pi journal. Only use manual calculator transfer if the tested OTA path fails and you need recovery. Back up first.
+4. For a local v0.3.3 OTA test, keep the v0.3.2 calculator app installed. Open it with the Pi connected and watch the SSH log. Select MODE → Check calculator update if needed. Confirm v0.3.3 in the top bar and `running_confirmed` in the Pi journal. Only use manual calculator transfer if the tested OTA path fails and you need recovery. Back up first.
 
 ## Fresh installation
 
@@ -125,7 +126,8 @@ Select your Wi-Fi network and enter its password and API key; select an availabl
 | Editor settings | MODE → AI settings/Token limit/Usage; CLEAR back to editor |
 | Camera | Qwen only: ENTER opens live view; LEFT/RIGHT fit/fill; ENTER capture; CLEAR cancel |
 | Captured still | LEFT/RIGHT choose option; ENTER select (retake, attach in editor, or discard); CLEAR discard |
-| Saved conversations | MODE → Saved conversations; UP/DOWN select; ENTER open/new; 2nd rename; DEL then ENTER confirms deletion; LEFT/RIGHT change page |
+| Themes | MODE → Themes; LEFT/RIGHT preview; 2nd default preview; ENTER save; CLEAR restore and back |
+| Saved conversations | MODE → Saved conversations; UP/DOWN select; ENTER open/new; ALPHA rename; 2nd lift/move/save; CLEAR cancels move; DEL then ENTER confirms deletion; LEFT/RIGHT change page |
 | Saved message | On chat press 2nd, UP/DOWN select a saved user message; ENTER edit/resend; RIGHT view saved photo if any; CLEAR deselect |
 | Settings | UP/DOWN select setting; LEFT/RIGHT change; ENTER save; 2nd reset; CLEAR back |
 | Token usage | MODE → Token / rate usage; ENTER refresh; CLEAR return |
@@ -155,7 +157,7 @@ Pi84 uses rpicam-vid (or libcamera-vid) for a persistent 160x120 MJPEG viewfinde
 
 ## Conversation storage and privacy
 
-Completed exchanges and photos are stored in `/var/lib/pi84/conversations.sqlite3` (root-only). New/edit/rename/delete actions are local; edited messages create a branch with prior context while preserving the original. Cancelled or failed responses are not committed as complete history. Starting a new chat does not erase older chats. Photos can take SD-card space; delete unneeded conversations. Deletion removes them from the app database but is not guaranteed secure erasure of flash or backups. The data is not encrypted at rest. Back up the database with the service stopped. Text/selected photos and bounded conversation context are sent to Groq when a request is made.
+Conversation titles, custom ordering, completed exchanges and photos are stored in `/var/lib/pi84/conversations.sqlite3` (root-only). New/edit/rename/delete actions are local; edited messages create a branch with prior context while preserving the original. Cancelled or failed responses are not committed as complete history. Starting a new chat does not erase older chats. Photos can take SD-card space; delete unneeded conversations. Deletion removes them from the app database but is not guaranteed secure erasure of flash or backups. The data is not encrypted at rest. Back up the database with the service stopped. Text/selected photos and bounded conversation context are sent to Groq when a request is made.
 
 ## OTA and optional native USB installation
 

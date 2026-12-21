@@ -39,6 +39,26 @@ class History:
             CREATE INDEX IF NOT EXISTS usage_model_time ON usage(model,time);
             CREATE TABLE IF NOT EXISTS cooldown (model TEXT PRIMARY KEY, until REAL NOT NULL);
             """)
+            # In-place migration: preserve the existing most-recent order on
+            # first upgrade. Nullable position also permits older Pi runtimes
+            # to create chats during an OTA rollback; those chats are placed
+            # at the top the next time this runtime opens the database.
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(chats)")}
+            if "position" not in columns:
+                db.execute("ALTER TABLE chats ADD COLUMN position INTEGER")
+            if "custom_title" not in columns:
+                db.execute("ALTER TABLE chats ADD COLUMN custom_title INTEGER NOT NULL DEFAULT 0")
+            self._rank_unplaced(db)
+            db.execute("CREATE INDEX IF NOT EXISTS chats_position ON chats(position,id)")
+
+    @staticmethod
+    def _rank_unplaced(db):
+        rows = db.execute("SELECT id FROM chats WHERE position IS NULL ORDER BY updated DESC,id DESC").fetchall()
+        if rows:
+            first = db.execute("SELECT COALESCE(MIN(position),0) FROM chats").fetchone()[0]
+            db.executemany("UPDATE chats SET position=? WHERE id=?",
+                           ((first-len(rows)+i, row[0]) for i,row in enumerate(rows)))
 
     @contextmanager
     def db(self):
@@ -54,7 +74,11 @@ class History:
         db.execute("INSERT OR REPLACE INTO state VALUES('current',?)", (chat,))
 
     def _new(self, db, title="New conversation"):
-        chat = db.execute("INSERT INTO chats(title,updated) VALUES(?,?)", (title[:40], time.time())).lastrowid
+        # New conversations appear at the top; subsequent messages never
+        # disturb a user's manually chosen arrangement.
+        chat = db.execute("""INSERT INTO chats(title,updated,position)
+            VALUES(?,?,(SELECT COALESCE(MIN(position),0)-1 FROM chats))""",
+            (title[:40], time.time())).lastrowid
         self._set_current(db, chat)
         return chat
 
@@ -76,15 +100,44 @@ class History:
     def list(self, page):
         with self.db() as db:
             rows = db.execute("""SELECT c.id,c.title,(SELECT COUNT(*) FROM messages m WHERE m.chat=c.id)
-                FROM chats c ORDER BY c.updated DESC,c.id DESC LIMIT ? OFFSET ?""", (LIST_SIZE+1, page*LIST_SIZE)).fetchall()
+                FROM chats c ORDER BY c.position,c.id LIMIT ? OFFSET ?""", (LIST_SIZE+1, page*LIST_SIZE)).fetchall()
             return rows[:LIST_SIZE], len(rows)>LIST_SIZE
+
+    def move(self, chat, index, commit=False):
+        """Preview or atomically commit a move to a zero-based global index.
+
+        The source ID is stable. Moving down across several pages is equivalent
+        to removing that ID and inserting it once at the chosen destination.
+        No changes are made when previewing, so cancellation needs no undo.
+        """
+        with self.db() as db:
+            if commit:
+                db.execute("BEGIN IMMEDIATE")
+            else:
+                db.execute("BEGIN")
+            ids = [row[0] for row in db.execute("SELECT id FROM chats ORDER BY position,id")]
+            if chat not in ids:
+                raise ValueError("Conversation not found.")
+            if not 0 <= index < len(ids) or index // LIST_SIZE > 65535:
+                raise ValueError("Cannot move beyond the conversation list.")
+            ids.remove(chat)
+            ids.insert(index,chat)
+            if commit:
+                db.executemany("UPDATE chats SET position=? WHERE id=?",
+                               ((i,cid) for i,cid in enumerate(ids)))
+            start = index // LIST_SIZE * LIST_SIZE
+            page_ids = ids[start:start+LIST_SIZE]
+            rows = [db.execute("""SELECT c.id,c.title,
+                       (SELECT COUNT(*) FROM messages m WHERE m.chat=c.id)
+                       FROM chats c WHERE c.id=?""", (cid,)).fetchone() for cid in page_ids]
+            return rows, start+LIST_SIZE<len(ids)
 
     def rename(self, chat, title):
         title = " ".join(title.split()).strip()[:40]
         if not title:
             raise ValueError("Enter a conversation name.")
         with self.db() as db:
-            if not db.execute("UPDATE chats SET title=? WHERE id=?", (title,chat)).rowcount:
+            if not db.execute("UPDATE chats SET title=?,custom_title=1 WHERE id=?", (title,chat)).rowcount:
                 raise ValueError("Conversation not found.")
 
     def delete(self, chat):
@@ -147,7 +200,7 @@ class History:
             self._add(db,chat,0,prompt or "Describe this photo.",photo)
             self._add(db,chat,1,answer)
             title=" ".join((prompt or "Photo conversation").split())[:40] or "Conversation"
-            db.execute("""UPDATE chats SET updated=?,title=CASE WHEN title='New conversation' THEN ? ELSE title END
+            db.execute("""UPDATE chats SET updated=?,title=CASE WHEN title='New conversation' AND custom_title=0 THEN ? ELSE title END
                 WHERE id=?""",(time.time(),title,chat))
             self._set_current(db,chat)
             return chat
