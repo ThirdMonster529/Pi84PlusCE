@@ -135,7 +135,8 @@ static char notice[112]="";
 static bool pi_seen, ai_ready, usb_open;
 static job_t job=JOB_NONE;
 static uint16_t request_seq=0, active_id=0;
-static clock_t last_status, last_hello, last_progress, last_draw,last_update_check;
+static clock_t last_status, last_hello, last_progress, last_draw,last_update_check,last_input,auto_restart_at;
+static bool auto_restart;
 static srl_device_t serial_device;
 static usb_device_t pending_device;
 static uint8_t serial_buffer[4096], tx_buf[P_FRAME];
@@ -937,6 +938,7 @@ static bool queue_packet(uint8_t kind,uint16_t id,const void *data,uint16_t n) {
     return tx_len!=0;
 }
 static bool begin(uint8_t kind,const void *bytes,uint16_t len,job_t type) {
+    if(auto_restart){note("Pi restarting - please wait");return false;}
     if(!pi_seen) { note("Pi not connected");return false; }
     if(job!=JOB_NONE) { note("Wait for current request");return false; }
     uint16_t id=next_id();
@@ -1059,6 +1061,7 @@ static void job_failure(const char *why) {
     note(why);
 }
 static void disconnected(void) {
+    auto_restart=false;
     if(usb_open) { usb_open=false;srl_Close(&serial_device); }
     if(pending_device) { usb_UnrefDevice(pending_device);pending_device=NULL; }
     look_capable=false;parser.used=tx_len=tx_pos=0; modern=page_ready=reload_page=false;usage_loaded=false;quota_values[4]=0xffffffffUL;live_valid=live_exit=live_shutter=false;selecting=false;pi_seen=false;ai_ready=false;photo_attached=false;update_checked=false;
@@ -1109,6 +1112,14 @@ static void status_packet(const uint8_t *data,uint16_t n) {
     ai_ready=ready;pi_seen=true;last_status=clock();
 }
 static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
+    if(kind==P_RESTART_QUERY&&id==0&&n==5&&data[0]<=1){
+        if(pi_seen&&!auto_restart&&!exiting&&screen==SCREEN_CHAT&&job==JOB_NONE&&
+           !offered_version&&!photo_attached&&!selecting&&!menu_from_edit&&page_ready&&
+           elapsed(last_input,10000)&&tx_pos==tx_len&&queue_packet(P_RESTART_IDLE,0,data,n)){
+            if(data[0]==1){auto_restart=true;auto_restart_at=clock();note("Pi updating - reconnecting shortly");}
+        }
+        return;
+    }
     if(kind==P_STATUS && id==0) { status_packet(data,n);return; }
     if(kind==P_UPDATE_CAPS&&id==0&&n==1&&data[0]==1){update_capable=true;return;}
     if(kind==P_FEATURES&&id==0&&n==1){
@@ -1332,25 +1343,26 @@ static void service_usb(void) {
     // Verification/flash readback can occupy the CPU for several seconds.
     // The bounded update progress timeout governs active OTA instead.
     if(pi_seen && job!=JOB_UPDATE && elapsed(last_status,9000)) {
-        pi_seen=ai_ready=false;photo_attached=false;update_checked=false;modern=page_ready=false;
+        auto_restart=false;pi_seen=ai_ready=false;photo_attached=false;update_checked=false;modern=page_ready=false;
         if(screen==SCREEN_PREVIEW||screen==SCREEN_LIVE) screen=SCREEN_CHAT;
         offered_version=0;strcpy(status,"NO PI");update_capable=prompt_capable=report_confirmed=false;move_capable=system_capable=power_capable=system_loaded=tools_capable=custom_vision=false;
         if(moving)cancel_move();
         if(job!=JOB_NONE) job_failure("Pi stopped responding");
         dirty=true;
     }
+    if(auto_restart&&elapsed(auto_restart_at,15000)){auto_restart=false;update_checked=false;note("Pi reconnecting - check again shortly");}
     // ACKs have priority over periodic hello, UI actions, and new work.
     if(update_signal_pending)return;
     // Repeat infrequently even after an ACK: the Pi process can restart
     // without the physical CDC device disconnecting or losing status for 9s.
-    if(pi_seen&&update_capable&&job==JOB_NONE&&tx_pos==tx_len&&(!last_report||elapsed(last_report,report_confirmed?15000:2000))){
+    if(!auto_restart&&pi_seen&&update_capable&&job==JOB_NONE&&tx_pos==tx_len&&(!last_report||elapsed(last_report,report_confirmed?15000:2000))){
         uint8_t b[11]={PI84_SLOT};put32(b+1,PI84_VERSION);b[5]=receipt_state;b[6]=receipt_slot;put32(b+7,receipt_version);
         if(queue_packet(P_UPDATE_REPORT,0,b,sizeof b))last_report=clock();
     }
-    if(pi_seen&&prompt_capable&&update_capable&&!update_auto_blocked&&!offered_version&&
+    if(!auto_restart&&pi_seen&&prompt_capable&&update_capable&&!update_auto_blocked&&!offered_version&&
        (!update_checked||elapsed(last_update_check,120000))&&job==JOB_NONE&&screen==SCREEN_CHAT&&
        !photo_attached&&!selecting&&tx_pos==tx_len&&(!last_update_check||elapsed(last_update_check,15000)))check_update(false);
-    if(modern&&pi_seen&&job==JOB_NONE&&tx_pos==tx_len&&!offered_version) {
+    if(!auto_restart&&modern&&pi_seen&&job==JOB_NONE&&tx_pos==tx_len&&!offered_version) {
         if(screen==SCREEN_SYSTEM&&system_capable&&elapsed(last_system,3000))request_system();
         else if(screen==SCREEN_LIVE) {
             if(live_exit) {if(begin(P_LIVE_STOP,NULL,0,JOB_OTHER)){screen=SCREEN_CHAT;live_exit=live_shutter=false;}}
@@ -1450,6 +1462,7 @@ static void drop_photo(void) {
 }
 static void press(kb_lkey_t key) {
     dirty=true;
+    if(auto_restart)return;
     if(screen==SCREEN_CHAT&&offered_version){
         if(!offer_key_ready)return;
         if(key==kb_KeyLeft)offer_select=false;
@@ -1828,10 +1841,12 @@ int main(void) {
     if(err!=USB_SUCCESS) {strcpy(status,"USB ERROR");note("USB init failed - relaunch");}
     kb_lkey_t previous=0;clock_t repeat=clock();bool repeating=false;
     // Ignore the Enter key used to launch the program.
-    while(read_key()) {if(err==USB_SUCCESS) service_usb();}
+    last_input=clock();
+    while(read_key()) {last_input=clock();if(err==USB_SUCCESS) service_usb();}
     while(!exiting) {
-        if(err==USB_SUCCESS) service_usb();
         kb_lkey_t key=read_key();
+        if(key)last_input=clock();
+        if(err==USB_SUCCESS) service_usb();
         if(offered_version&&!key)offer_key_ready=true;
         if(key!=previous) {if(key) press(key);previous=key;repeat=clock();repeating=false;}
         else if(key&&(key==kb_KeyUp||key==kb_KeyDown||key==kb_KeyLeft||key==kb_KeyRight||(key==kb_KeyDel&&screen!=SCREEN_THEME))

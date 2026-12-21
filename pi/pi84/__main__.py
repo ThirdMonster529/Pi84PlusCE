@@ -50,7 +50,8 @@ def main():
         print(json.dumps({"pi_version":__version__,
                           "github_ota":{"configured":bool(repo and (folder/"ota-public.pem").is_file()),
                                         "repository":repo,
-                                        "manual_bridge_installed":Path("/opt/pi84-bootstrap/manual_ota.py").is_file()},
+                                        "manual_bridge_installed":Path("/opt/pi84-bootstrap/manual_ota.py").is_file(),
+                                        "automatic":read_json(folder/"automatic-ota.json",{})},
                           "calculator":state},indent=2))
         return
     cfg = Config(args.config)

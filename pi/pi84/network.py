@@ -47,6 +47,7 @@ class Network:
         self.state, self.detail = "BOOT", "Pi starting"
         self.stop_event, self.force = threading.Event(), threading.Event()
         self.recheck=threading.Event()
+        self.station_online=threading.Event()
         self.submissions = queue.Queue(maxsize=1)
         self.portal = None
         self.dashboard = None
@@ -70,6 +71,14 @@ class Network:
                 return "SETUP\n" + self.cfg.get("setup_ssid") + "\n" + self.cfg.get("setup_password")
             return self.state + "\n" + self.detail
 
+    def ota_available(self):
+        return (self.station_online.is_set() and not self.force.is_set()
+                and self.saved_requests.empty() and not self.stop_event.is_set())
+
+    def ota_restart_safe(self):
+        with self.lock:
+            return self.ota_available() and self.dashboard is None and self.portal is None
+
     def ready(self):
         with self.lock:
             return self.state == "READY"
@@ -78,6 +87,7 @@ class Network:
         self.recheck.set()
 
     def request_setup(self):
+        self.station_online.clear()
         self.force.set()
 
     def stop(self):
@@ -260,6 +270,7 @@ class Network:
                         try: selected=self.saved_requests.get_nowait()
                         except queue.Empty:selected=None
                         if selected:
+                            self.station_online.clear()
                             self.close_dashboard()
                             self.set("BOOT","Switching saved Wi-Fi")
                             try:nm("con","up","uuid",selected,"ifname",self.wlan,timeout=26)
@@ -267,6 +278,7 @@ class Network:
                             next_verify=0
                             deadline=time.monotonic()+int(self.cfg.get("setup_after"))
                     if want_setup:
+                        self.station_online.clear()
                         self.close_dashboard()
                         if not self.portal:
                             self.set("BOOT", "Starting setup")
@@ -285,6 +297,7 @@ class Network:
                             next_verify = 0
                         continue
                     if self.station():
+                        self.station_online.set()
                         deadline = time.monotonic() + int(self.cfg.get("setup_after"))
                         if time.monotonic() >= next_verify:
                             result = verify(self.cfg.get("api_key"), self.cfg.get("model")) if providers.profile(self.cfg).provider=="groq" else providers.verify(self.cfg)
@@ -302,6 +315,7 @@ class Network:
                                 next_verify = time.monotonic() + 15
                         self.stop_event.wait(2)
                     else:
+                        self.station_online.clear()
                         self.close_dashboard()
                         next_verify = 0
                         self.set("OFFLINE", "Searching Wi-Fi")
@@ -309,6 +323,7 @@ class Network:
                             want_setup = True
                         self.stop_event.wait(1)
                 except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+                    self.station_online.clear()
                     LOG.warning("Network operation failed (%s); retrying", type(exc).__name__)
                     self.set("OFFLINE", "Network retry")
                     if want_setup:
@@ -318,6 +333,7 @@ class Network:
                             pass
                     self.stop_event.wait(5)
         finally:
+            self.station_online.clear()
             self.close_dashboard()
             if self.portal or self.dns or want_setup:
                 try:

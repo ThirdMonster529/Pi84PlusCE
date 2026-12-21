@@ -1,3 +1,10 @@
+# Pi84 v0.4.6 validation — 2026-12-21
+
+- CEdev v15.0 rebuilt both slots: P84A 43,744 bytes (43,668-byte OTA payload), P84B 43,743 bytes (43,667-byte payload), below the unchanged 48,000-byte updater limit. The updater is 16,511 bytes; 26,057 bytes code/data and 6,949 bytes static RAM. Slot B static RAM is 56,576 bytes.
+- 115 automated tests passed, including 13 new scheduler tests: delayed/reconnected Wi-Fi, 15-minute checks, one-minute retries, probation, expired tickets, active chat/camera, old slots, dashboard/setup, disconnected workers/transfers, manual-bridge serialization, stale/incorrect nonce, activation write failure and bounded restart recovery. Real Linux PTY verifies the reservation; the existing stable bridge is exercised via its actual request/response files with the network staging function mocked.
+- Prior real-binary 0.4.5-to-0.4.6 simulated OTA transfer passes. Runtime self-test and installation script syntax checks pass; the runtime archive matches the checked-in Python and calculator files.
+- The physical Pi/TI idle handshake, real signed GitHub transition from 0.4.6 to a future release, and behavior on Raspberry Pi Zero W require a hardware test. No private signing key was accessed. The owner must approve the signed release workflow.
+
 # Pi84 v0.4.5 validation — 2026-12-21
 
 - CEdev v15.0 built the two actual chat slots with ZX0 self-extracting compression; P84A is 43,526 bytes (43,450-byte OTA payload) and P84B is 43,515 bytes (43,439-byte payload). Both fit the existing 48,000-byte limit without modifying the installed helper. The matching updater is 16,511 bytes, with 26,057 bytes code/data and 6,949 bytes static RAM. The chat slot B static RAM is 56,568 bytes.

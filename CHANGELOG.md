@@ -1,3 +1,7 @@
+# v0.4.6 — 2026-12-21
+
+Pi84 v0.4.6 adds automatic signed GitHub update checks as soon as regular Wi-Fi connects, every 15 minutes afterward, and one-minute retries after failed checks. Verified Pi releases wait for a fresh idle acknowledgement from the calculator or a safe disconnected interval before activating. Chat requests, drafts, camera sessions, setup, dashboard sessions and older calculator slots are protected. The optional calculator update prompt, manual update and rollback paths, and dedicated updater remain unchanged. Automatic check status is visible in the Pi service log and --update-status.
+
 # v0.4.5 — 2026-12-21
 
 Pi84 v0.4.5 expands appearance customization with twelve presets, four named custom palettes, a live RGB editor, small/normal/large chat text, rounded/square/minimal bubbles, full-width messages, and scrollbar and waiting-animation toggles. The HTTPS dashboard adds color pickers and explicit two-way theme-library sync. This release also exercises the optional OTA prompt introduced in v0.4.4 and retains the dedicated updater and rollback safeguards.

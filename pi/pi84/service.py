@@ -1,5 +1,6 @@
 """USB session and background job dispatcher."""
 import logging
+import contextlib
 import os
 import queue
 import threading
@@ -11,7 +12,7 @@ import sqlite3
 import serial
 from serial.tools import list_ports
 
-from . import appearance
+from . import appearance, auto_ota
 from . import protocol as p
 from . import camera, groq, update_assets, preferences, calc_ota, remote_update, system_info, providers, tools_panel
 from . import __version__
@@ -21,7 +22,8 @@ LOG = logging.getLogger("pi84.usb")
 
 
 class Session:
-    def __init__(self, config, network):
+    def __init__(self, config, network, automatic=None):
+        self.automatic = automatic
         self.cfg = config
         self.network = network
         self.decoder = p.Decoder()
@@ -213,16 +215,19 @@ class Session:
             elif manual and update_assets.PENDING.exists():
                 self.emit(p.UPDATE_NONE,req,b"WAIT",cancel)
             elif manual:
-                state,ticket=remote_update.check(cancel,lambda:self.emit(
-                    p.UPDATE_PROGRESS,req,b"Checking signed GitHub release...",cancel))
-                if state=="ready":
-                    self.emit(p.UPDATE_PROGRESS,req,b"Pi update verified. Restarting...",cancel)
-                    self.emit(p.UPDATE_NONE,req,b"RESTART",cancel)
-                    calc_ota.wait_ack(self.update_acks,calc_ota.ACK_RESTART,0,cancel,self.closed,time.monotonic()+15)
-                    # Only request activation after the live calculator has acknowledged.
-                    remote_update.apply(ticket)
-                    self.restart_until=time.monotonic()+70
-                elif result is not None:
+                progress=lambda:self.emit(p.UPDATE_PROGRESS,req,b"Checking signed GitHub release...",cancel)
+                lease=self.automatic.manual(cancel,progress) if self.automatic else contextlib.nullcontext()
+                with lease:
+                    state,ticket=remote_update.check(cancel,progress)
+                    if state=="ready":
+                        self.emit(p.UPDATE_PROGRESS,req,b"Pi update verified. Restarting...",cancel)
+                        self.emit(p.UPDATE_NONE,req,b"RESTART",cancel)
+                        calc_ota.wait_ack(self.update_acks,calc_ota.ACK_RESTART,0,cancel,self.closed,time.monotonic()+15)
+                        remote_update.apply(ticket)
+                        self.restart_until=time.monotonic()+70
+                        if self.automatic:self.automatic.manual_restart()
+                        return
+                if result is not None:
                     # Manual checks may skip intermediate calculator releases;
                     # if no newer Pi release can be applied, use local signed assets.
                     header,raw=result
@@ -261,18 +266,22 @@ class Session:
         req=frame.request
         try:
             if frame.payload:raise ValueError("Invalid rollback request.")
-            state,ticket=remote_update.check(cancel,lambda:self.emit(p.UPDATE_PROGRESS,req,"Checking retained runtime...",cancel),action="rollback")
-            if state!="ready":
-                messages={"bootstrap_required":"Install v0.4.0 bootstrap once via SSH first.",
-                          "unavailable":"No retained previous verified runtime.",
-                          "busy":"Wait for update probation to finish."}
-                self.emit(p.UPDATE_NONE,req,messages.get(state,"Rollback unavailable."),cancel)
-                return
-            self.emit(p.UPDATE_PROGRESS,req,"Previous runtime ready. Restarting...",cancel)
-            self.emit(p.UPDATE_NONE,req,b"RESTART",cancel)
-            calc_ota.wait_ack(self.update_acks,calc_ota.ACK_RESTART,0,cancel,self.closed,time.monotonic()+15)
-            remote_update.apply(ticket)
-            self.restart_until=time.monotonic()+70
+            progress=lambda:self.emit(p.UPDATE_PROGRESS,req,"Checking retained runtime...",cancel)
+            lease=self.automatic.manual(cancel,progress) if self.automatic else contextlib.nullcontext()
+            with lease:
+                state,ticket=remote_update.check(cancel,progress,action="rollback")
+                if state!="ready":
+                    messages={"bootstrap_required":"Install v0.4.0 bootstrap once via SSH first.",
+                              "unavailable":"No retained previous verified runtime.",
+                              "busy":"Wait for update probation to finish."}
+                    self.emit(p.UPDATE_NONE,req,messages.get(state,"Rollback unavailable."),cancel)
+                    return
+                self.emit(p.UPDATE_PROGRESS,req,"Previous runtime ready. Restarting...",cancel)
+                self.emit(p.UPDATE_NONE,req,b"RESTART",cancel)
+                calc_ota.wait_ack(self.update_acks,calc_ota.ACK_RESTART,0,cancel,self.closed,time.monotonic()+15)
+                remote_update.apply(ticket)
+                self.restart_until=time.monotonic()+70
+                if self.automatic:self.automatic.manual_restart()
         except (ValueError,calc_ota.TransferError,OSError):
             self.emit(p.ERROR,req,"Rollback unavailable or cancelled.",cancel)
         finally:
@@ -464,6 +473,9 @@ class Session:
             return
         if not self.handshake:
             return
+        if frame.kind==p.RESTART_IDLE and frame.request==0:
+            if self.automatic:self.automatic.acknowledge(self,frame.payload)
+            return
         if frame.kind==p.UPDATE_REPORT and frame.request==0:
             try:
                 report=calc_ota.decode_report(frame.payload)
@@ -487,7 +499,7 @@ class Session:
                     self.active[1].set()
             return
         with self.lock:
-            if time.monotonic()<self.restart_until:
+            if time.monotonic()<self.restart_until or (self.automatic and self.automatic.restarting and time.monotonic()<self.automatic.restart_deadline):
                 if frame.kind==p.UPDATE_CHECK:
                     self.emit(p.UPDATE_NONE,frame.request,b"WAIT")
                 else:
@@ -544,6 +556,7 @@ class Session:
                 data = port.read(min(4096, max(1, port.in_waiting)))
                 for frame in self.decoder.feed(data):
                     self.handle(frame)
+                if self.automatic:self.automatic.tick(self)
         finally:
             self.closed.set()
             with self.lock:
@@ -574,9 +587,13 @@ def usb_loop(config, network, shutdown):
     native_since=0
     from . import native_usb
     from pathlib import Path
+    automatic=auto_ota.AutomaticOTA(config,network,shutdown)
     while not shutdown.is_set():
         path = find_port(config)
         if path is None:
+            if automatic.tick():
+                shutdown.wait(.5)
+                continue
             if config.get("native_usb"):
                 device=native_usb.native_device()
                 if device is None:
@@ -598,11 +615,14 @@ def usb_loop(config, network, shutdown):
             shutdown.wait(0.8)
             continue
         native_seen=native_candidate=None
+        automatic.no_serial_since=None
         try:
             with serial.Serial(path, 115200, timeout=0.012, write_timeout=2,
                                exclusive=True) as port:
                 LOG.info("Calculator serial port opened")
-                Session(config, network).run(port, shutdown)
+                session=Session(config, network, automatic)
+                try:session.run(port, shutdown)
+                finally:automatic.retire(session)
         except (serial.SerialException, OSError) as exc:
             LOG.info("Serial disconnected or unavailable: %s",type(exc).__name__)
             shutdown.wait(0.5)
