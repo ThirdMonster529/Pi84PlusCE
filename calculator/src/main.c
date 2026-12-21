@@ -42,8 +42,8 @@
 #define COLOR_SHADOW 12
 #define COLOR_TRANSPARENT 255
 
-typedef enum { SCREEN_CHAT, SCREEN_EDIT, SCREEN_PREVIEW, SCREEN_MENU, SCREEN_INFO, SCREEN_PREF, SCREEN_LIST, SCREEN_USAGE, SCREEN_LIVE, SCREEN_TOKEN, SCREEN_UPDATE, SCREEN_GUIDE, SCREEN_RELEASE_NOTES, SCREEN_THEME, SCREEN_SETUP_CONFIRM } screen_t;
-typedef enum { JOB_NONE, JOB_CHAT, JOB_CAPTURE, JOB_OTHER, JOB_UPDATE, JOB_PAGE, JOB_LIST, JOB_PREF, JOB_USAGE, JOB_LIVE, JOB_RENAME } job_t;
+typedef enum { SCREEN_CHAT, SCREEN_EDIT, SCREEN_PREVIEW, SCREEN_MENU, SCREEN_INFO, SCREEN_PREF, SCREEN_LIST, SCREEN_USAGE, SCREEN_LIVE, SCREEN_TOKEN, SCREEN_UPDATE, SCREEN_GUIDE, SCREEN_RELEASE_NOTES, SCREEN_THEME, SCREEN_SETUP_CONFIRM, SCREEN_DISPLAY, SCREEN_SYSTEM, SCREEN_POWER, SCREEN_POWER_CONFIRM, SCREEN_POWER_RESULT } screen_t;
+typedef enum { JOB_NONE, JOB_CHAT, JOB_CAPTURE, JOB_OTHER, JOB_UPDATE, JOB_PAGE, JOB_LIST, JOB_PREF, JOB_USAGE, JOB_LIVE, JOB_RENAME, JOB_SYSTEM, JOB_POWER } job_t;
 typedef struct {
     char body[MSG_CAP+1];
     uint16_t len, lines, width, height;
@@ -64,6 +64,14 @@ static uint32_t move_id, move_index, move_origin, move_pending_index, list_focus
 typedef enum { MOVE_IDLE, MOVE_PREVIEW, MOVE_COMMIT } move_job_t;
 static move_job_t move_job;
 static uint8_t theme_index, theme_saved, setup_confirm;
+static display_t display={1,1}, display_draft;
+static uint8_t display_row, power_choice, power_confirm;
+static bool system_capable, power_capable, system_loaded;
+static uint32_t system_version, system_uptime;
+static int16_t system_temp;
+static uint16_t system_total,system_available;
+static uint8_t system_cpu;
+static clock_t last_system;
 static uint8_t selected_message, menu_top, pref_row, list_select, list_count;
 static uint8_t guide_topic;
 static uint16_t doc_scroll;
@@ -153,16 +161,16 @@ static uint16_t char_width(char c) { return (uint16_t)gfx_GetCharWidth(c); }
 static void measure(message_t *m) {
     uint16_t pos=0; m->lines=0; m->width=0;
     do {
-        line_t l=text_line(m->body,m->len,pos,BUBBLE_TEXT,char_width);
-        if(l.width>m->width) m->width=l.width;
+        line_t l=text_line(m->body,m->len,pos,BUBBLE_TEXT/display.scale,char_width);
+        if(l.width*display.scale>m->width) m->width=l.width*display.scale;
         ++m->lines; pos=l.next;
     } while(pos<m->len);
     if(m->len && m->body[m->len-1]=='\n') ++m->lines;
-    m->height=m->lines*LINE_H+10;
+    m->height=m->lines*display_line_height(display)+10;
 }
 static int content_height(void) {
     int total=8;
-    for(uint8_t i=0;i<count;i++) total+=messages[i].height+7;
+    for(uint8_t i=0;i<count;i++) total+=messages[i].height+display_gap(display);
     if(job==JOB_CHAT && count && messages[count-1].len==0) total+=0;
     return total;
 }
@@ -174,9 +182,18 @@ static void clamp_scroll(void) {
     if(follow || scroll>max) scroll=max;
     if(scroll<0) scroll=0;
 }
+static void apply_display(display_t value) {
+    int old_max=max_scroll(),old_scroll=scroll;
+    display=value;
+    for(uint8_t i=0;i<count;i++) measure(&messages[i]);
+    int next_max=max_scroll();
+    if(!follow&&old_max>0)scroll=(int)((uint32_t)old_scroll*next_max/old_max);
+    clamp_scroll();
+    dirty=true;
+}
 static message_t *add_message(bool user,const char *text) {
     if(count==MSG_COUNT) {
-        if(!follow) scroll-=messages[0].height+7;
+        if(!follow) scroll-=messages[0].height+display_gap(display);
         memmove(messages,messages+1,(MSG_COUNT-1)*sizeof(message_t));
         count--;
     }
@@ -273,23 +290,29 @@ static void draw_chat(void) {
     for(uint8_t i=0;i<count;i++) {
         message_t *m=&messages[i];
         int w=m->width+18; if(w<44) w=44;
+        if(!m->len&&display.scale==2&&w<64)w=64;
         int x=m->user?308-w:9;
         if(y+m->height>CHAT_TOP && y<CHAT_BOTTOM) {
             rounded(x,y,w,m->height,m->user?COLOR_USER:COLOR_AI);
             if(selecting&&selected_message==i) outline(x,y,w,m->height,COLOR_FOCUS);
             uint16_t pos=0; int ly=y+6;
             if(!m->len && !m->user && job==JOB_CHAT) {
+                gfx_SetTextScale(display.scale,display.scale);
                 text_at("...",x+9,ly,COLOR_WHITE);
+                gfx_SetTextScale(1,1);
             } else {
                 while(pos<m->len) {
-                    line_t l=text_line(m->body,m->len,pos,BUBBLE_TEXT,char_width);
-                    if(ly>=CHAT_TOP && ly+8<=CHAT_BOTTOM)
+                    line_t l=text_line(m->body,m->len,pos,BUBBLE_TEXT/display.scale,char_width);
+                    if(ly>=CHAT_TOP && ly+8*display.scale<=CHAT_BOTTOM){
+                        gfx_SetTextScale(display.scale,display.scale);
                         draw_line(m->body,l,x+9,ly,COLOR_WHITE);
-                    ly+=LINE_H; pos=l.next;
+                        gfx_SetTextScale(1,1);
+                    }
+                    ly+=display_line_height(display);pos=l.next;
                 }
             }
         }
-        y+=m->height+7;
+        y+=m->height+display_gap(display);
     }
     gfx_SetClipRegion(0,0,320,240);
     if(modern) {
@@ -382,18 +405,21 @@ static void draw_edit(void) {
     footer_button(5,310,rename_id?"ENTER: save name":edit_id?"ENTER: resend as new branch":photo_attached?"ENTER: send photo + message":"ENTER: send message",true);
 }
 typedef enum {
-    MENU_EXIT, MENU_INFO, MENU_SAVED, MENU_NEW, MENU_AI, MENU_THEME,
-    MENU_GUIDE, MENU_UPDATE, MENU_LATEST, MENU_TOKEN, MENU_USAGE, MENU_SETUP, MENU_COUNT
+    MENU_EXIT, MENU_INFO, MENU_SYSTEM, MENU_SAVED, MENU_NEW, MENU_AI, MENU_THEME,
+    MENU_DISPLAY, MENU_GUIDE, MENU_UPDATE, MENU_LATEST, MENU_TOKEN, MENU_USAGE,
+    MENU_POWER, MENU_SETUP, MENU_COUNT
 } menu_item_t;
 static const char *const menu_items[MENU_COUNT]={
-    "Exit Pi84","Connection information","Saved conversations","New conversation",
-    "AI settings","Themes","User guide","Check for update","Latest update",
-    "Token limit","Token / rate usage","Start Wi-Fi / API setup"
+    "Exit Pi84","Connection information","Pi system information","Saved conversations","New conversation",
+    "AI settings","Themes","Display settings","User guide","Check for update","Latest update",
+    "Token limit","Token / rate usage","Pi power menu","Start Wi-Fi / API setup"
 };
 #define MENU_VISIBLE 6
 static bool menu_available(uint8_t i) {
-    if(menu_from_edit&&i!=MENU_AI&&i!=MENU_THEME&&i!=MENU_GUIDE&&i!=MENU_LATEST&&i!=MENU_TOKEN&&i!=MENU_USAGE)return false;
+    if(menu_from_edit&&i!=MENU_AI&&i!=MENU_THEME&&i!=MENU_DISPLAY&&i!=MENU_GUIDE&&i!=MENU_LATEST&&i!=MENU_TOKEN&&i!=MENU_USAGE)return false;
     if(!modern&&(i==MENU_AI||i==MENU_SAVED||i==MENU_TOKEN||i==MENU_USAGE))return false;
+    if(i==MENU_SYSTEM&&!system_capable)return false;
+    if(i==MENU_POWER&&(!power_capable||photo_attached))return false;
     return true;
 }
 static void draw_menu(void) {
@@ -440,6 +466,105 @@ static void draw_theme(void) {
     if(notice[0])wrap_at(notice,12,196,296,COLOR_WARN,2);
     else text_at("LEFT/RIGHT: preview   2nd: default",12,203,COLOR_MUTED);
     text_at("ENTER: save    CLEAR: cancel/back",12,225,COLOR_MUTED);
+}
+static void draw_display(void) {
+    header("Display settings");
+    const char *spacing[]={"Compact","Normal","Spacious"};
+    const char *names[]={"Chat font size","Bubble spacing"};
+    const char *values[]={display_draft.scale==2?"Large":"Normal",spacing[display_draft.spacing]};
+    for(uint8_t i=0;i<2;i++){
+        int y=33+i*27;rounded(8,y,304,24,COLOR_AI);
+        if(display_row==i)outline(8,y,304,24,COLOR_FOCUS);
+        text_at(names[i],16,y+8,COLOR_MUTED);
+        text_at(values[i],300-(int)gfx_GetStringWidth(values[i]),y+8,COLOR_WHITE);
+    }
+    text_at("Chat preview",12,93,COLOR_MUTED);
+    rounded(8,106,304,89,COLOR_BAR);
+    int h=display_line_height(display_draft)+10;
+    rounded(15,112,210,h,COLOR_AI);
+    int y=112+h+display_gap(display_draft);
+    rounded(99,y,204,h,COLOR_USER);
+    gfx_SetTextScale(display_draft.scale,display_draft.scale);
+    text_at("Hello!",24,118,COLOR_WHITE);
+    text_at("Hi there!",108,y+6,COLOR_WHITE);
+    gfx_SetTextScale(1,1);
+    if(notice[0])wrap_at(notice,12,200,296,COLOR_WARN,1);
+    else text_at("Menu and editor text stay normal size.",12,201,COLOR_MUTED);
+    text_at("LEFT/RIGHT  ENTER save  2nd reset",22,220,COLOR_MUTED);
+    text_at("CLEAR back",128,232,COLOR_MUTED);
+}
+static void draw_system(void) {
+    header("Pi system information");
+    if(!system_loaded){
+        text_at(job==JOB_SYSTEM?"Reading system information...":"No system information yet.",12,42,COLOR_MUTED);
+    }else{
+        char buf[64];
+        snprintf(buf,sizeof buf,"Pi v%u.%u.%u  /  Calc v%s",(unsigned)(system_version>>16),
+                 (unsigned)((system_version>>8)&255),(unsigned)(system_version&255),PI84_VERSION_STR);
+        text_at(buf,12,36,COLOR_FOCUS);
+        rounded(8,51,304,31,COLOR_AI);
+        text_at("CPU temperature",16,63,COLOR_MUTED);
+        if(system_temp==(int16_t)-32768)strcpy(buf,"N/A");
+        else {int t=system_temp<0?-system_temp:system_temp;
+              snprintf(buf,sizeof buf,"%s%d.%d C",system_temp<0?"-":"",t/10,t%10);}
+        text_at(buf,300-(int)gfx_GetStringWidth(buf),63,COLOR_WHITE);
+        rounded(8,86,304,43,COLOR_AI);
+        text_at("RAM used",16,94,COLOR_MUTED);
+        if(system_total&&system_available<=system_total){
+            unsigned used=system_total-system_available;
+            snprintf(buf,sizeof buf,"%u / %u MiB",used,(unsigned)system_total);
+            rect(16,114,288,5,COLOR_INPUT);
+            rect(16,114,(int)(288UL*used/system_total),5,COLOR_FOCUS);
+        }else strcpy(buf,"N/A");
+        text_at(buf,300-(int)gfx_GetStringWidth(buf),94,COLOR_WHITE);
+        rounded(8,133,304,43,COLOR_AI);
+        text_at("CPU usage",16,141,COLOR_MUTED);
+        if(system_cpu<=100){
+            snprintf(buf,sizeof buf,"%u%%",(unsigned)system_cpu);
+            rect(16,161,288,5,COLOR_INPUT);
+            rect(16,161,(288*system_cpu)/100,5,COLOR_FOCUS);
+        }else strcpy(buf,"N/A");
+        text_at(buf,300-(int)gfx_GetStringWidth(buf),141,COLOR_WHITE);
+        if(system_uptime!=0xffffffffUL)
+            snprintf(buf,sizeof buf,"Uptime: %lud %luh %lum",(unsigned long)(system_uptime/86400UL),
+                (unsigned long)(system_uptime/3600UL%24),(unsigned long)(system_uptime/60UL%60));
+        else strcpy(buf,"Uptime: N/A");
+        text_at(buf,12,187,COLOR_WHITE);
+    }
+    if(notice[0])wrap_at(notice,12,202,296,COLOR_WARN,1);
+    else if(!pi_seen)text_at("Disconnected - values may be stale",12,202,COLOR_WARN);
+    text_at("ENTER refresh    CLEAR back",45,224,COLOR_MUTED);
+}
+static void draw_power(void) {
+    header("Pi power menu");
+    const char *items[]={"Restart Raspberry Pi","Shut down Raspberry Pi","Back"};
+    for(uint8_t i=0;i<3;i++){
+        int y=44+i*40;rounded(8,y,304,34,COLOR_AI);
+        if(power_choice==i)outline(8,y,304,34,COLOR_FOCUS);
+        text_at(items[i],18,y+13,COLOR_WHITE);
+    }
+    wrap_at("Safely stop or restart Linux. Saved conversations remain on the Pi.",14,171,292,COLOR_MUTED,3);
+    text_at("UP/DOWN  ENTER  CLEAR back",17,224,COLOR_MUTED);
+}
+static void draw_power_confirm(void) {
+    header("Confirm Pi power action");
+    rounded(8,43,304,150,COLOR_AI);
+    text_at(power_choice?"Shut down the Pi?":"Restart the Pi?",18,56,COLOR_WHITE);
+    wrap_at(power_choice?"This will stop Linux and disconnect Wi-Fi and the calculator. Wait for shutdown to finish before removing power.":
+            "This will restart Linux. Wi-Fi and USB will disconnect temporarily. The calculator can reconnect after boot.",
+            18,78,282,COLOR_WARN,6);
+    if(job==JOB_POWER)text_at("Sending power request...",18,164,COLOR_MUTED);
+    else if(notice[0])wrap_at(notice,18,151,282,COLOR_WARN,3);
+    footer_button(9,147,"Cancel",power_confirm==0);
+    footer_button(164,147,power_choice?"Shut down":"Restart",power_confirm==1);
+}
+static void draw_power_result(void) {
+    header(power_choice?"Shutdown requested":"Restart requested");
+    rounded(8,47,304,133,COLOR_AI);
+    wrap_at(power_choice?"Linux accepted the shutdown request. Wait for the Pi to finish shutting down and stop SD card activity before disconnecting power.":
+            "Linux accepted the restart request. It may take a minute or more for the Pi to boot and reconnect. Return to chat when ready.",
+            18,62,282,COLOR_WHITE,8);
+    footer_button(5,310,"CLEAR / ENTER: back to chat",true);
 }
 static void wrap_at(const char *text,int x,int y,int width,uint8_t col,uint8_t lines) {
     uint16_t pos=0,len=(uint16_t)strlen(text);
@@ -682,6 +807,11 @@ static void draw(void) {
         case SCREEN_GUIDE:case SCREEN_RELEASE_NOTES:draw_document();break;
         case SCREEN_THEME:draw_theme();break;
         case SCREEN_SETUP_CONFIRM:draw_setup_confirm();break;
+        case SCREEN_DISPLAY:draw_display();break;
+        case SCREEN_SYSTEM:draw_system();break;
+        case SCREEN_POWER:draw_power();break;
+        case SCREEN_POWER_CONFIRM:draw_power_confirm();break;
+        case SCREEN_POWER_RESULT:draw_power_result();break;
     }
     gfx_SwapDraw();
     dirty=false;last_draw=clock();
@@ -732,6 +862,11 @@ static bool open_chat(uint32_t chat) {
     if(!begin(P_CHAT_OPEN,data,4,JOB_PAGE))return false;
     page_newer=false;selecting=false;photo_attached=false;screen=SCREEN_CHAT;return true;
 }
+static bool request_system(void){
+    if(!system_capable){note("Update Pi software for system information");return false;}
+    if(!begin(P_SYSTEM_GET,NULL,0,JOB_SYSTEM))return false;
+    last_system=clock();return true;
+}
 static void save_pref(void) {
     if(draft.model>1){note("Select GPT or Qwen first");return;}
     if(photo_attached&&draft.model!=1){note("Discard photo before switching");return;}
@@ -773,6 +908,7 @@ static void job_failure(const char *why) {
             append_reply((const uint8_t*)"\n",1);
         append_reply((const uint8_t*)why,(uint16_t)strlen(why));
     }
+    if(job==JOB_POWER)power_confirm=0;
     if(job==JOB_PAGE)page_ready=true;
     if(job==JOB_LIST&&moving){
         // A preview never alters storage. A failed commit may have received
@@ -793,7 +929,7 @@ static void disconnected(void) {
     strcpy(status,"NO USB");strcpy(detail,"Waiting for Pi");
     if(job!=JOB_NONE) job_failure(job==JOB_UPDATE?"USB disconnected before update completed.":"USB disconnected");
     if(moving)cancel_move();
-    move_capable=false;
+    move_capable=system_capable=power_capable=system_loaded=false;
     update_capable=report_confirmed=update_signal_pending=false;
     if(update_wait_restart){screen=SCREEN_UPDATE;note("Pi restarting; waiting for connection...");}
     if(screen==SCREEN_PREVIEW||screen==SCREEN_LIVE) screen=SCREEN_CHAT;
@@ -839,8 +975,10 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
     if(kind==P_STATUS && id==0) { status_packet(data,n);return; }
     if(kind==P_UPDATE_CAPS&&id==0&&n==1&&data[0]==1){update_capable=true;return;}
     if(kind==P_FEATURES&&id==0&&n==1){
-        bool capable=(data[0]&1)!=0;
-        if(move_capable!=capable){move_capable=capable;dirty=true;}
+        bool move=(data[0]&1)!=0,sys=(data[0]&2)!=0,power=(data[0]&4)!=0;
+        if(move_capable!=move||system_capable!=sys||power_capable!=power){
+            move_capable=move;system_capable=sys;power_capable=power;dirty=true;
+        }
         return;
     }
     if(kind==P_UPDATE_REPORT_OK&&id==0){report_confirmed=true;return;}
@@ -864,6 +1002,13 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
     last_progress=clock();
     if(kind==P_ERROR) {
         char error[112];copy_ascii(error,sizeof error,data,n);job_failure(error);return;
+    }
+    if(kind==P_SYSTEM_STATE&&job==JOB_SYSTEM&&n==15){
+        system_version=read32(data);
+        system_temp=(int16_t)(data[4]|((uint16_t)data[5]<<8));
+        system_total=(uint16_t)(data[6]|((uint16_t)data[7]<<8));
+        system_available=(uint16_t)(data[8]|((uint16_t)data[9]<<8));
+        system_cpu=data[10];system_uptime=read32(data+11);system_loaded=true;dirty=true;return;
     }
     if(job==JOB_UPDATE) {
         if(kind==P_UPDATE_PROGRESS) {
@@ -956,6 +1101,7 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
     if(kind==P_CHUNK && job==JOB_CHAT) append_reply(data,n);
     else if(kind==P_DONE && job!=JOB_CAPTURE) {
         if(job==JOB_PREF) {draft=prefs;note(prefs.model==0?"Saved. Camera disabled.":"Settings saved");}
+        if(job==JOB_POWER){screen=SCREEN_POWER_RESULT;note("Power action scheduled");}
         if(job==JOB_RENAME) {
             list_focus_id=rename_id;rename_id=0;list_refresh=true;screen=SCREEN_LIST;
             note("Conversation renamed");
@@ -1024,7 +1170,7 @@ static void service_usb(void) {
     if(pi_seen && elapsed(last_status,9000)) {
         pi_seen=ai_ready=false;photo_attached=false;update_checked=false;modern=page_ready=false;
         if(screen==SCREEN_PREVIEW||screen==SCREEN_LIVE) screen=SCREEN_CHAT;
-        strcpy(status,"NO PI");update_capable=report_confirmed=false;move_capable=false;
+        strcpy(status,"NO PI");update_capable=report_confirmed=false;move_capable=system_capable=power_capable=system_loaded=false;
         if(moving)cancel_move();
         if(job!=JOB_NONE) job_failure("Pi stopped responding");
         dirty=true;
@@ -1039,7 +1185,8 @@ static void service_usb(void) {
     }
     if(pi_seen&&(update_capable||elapsed(first_status,1200))&&!update_auto_blocked&&!update_checked&&job==JOB_NONE&&(screen==SCREEN_CHAT||update_wait_restart)&&!photo_attached&&tx_pos==tx_len&&(!last_update_check||elapsed(last_update_check,15000))) check_update(false);
     if(modern&&pi_seen&&job==JOB_NONE&&tx_pos==tx_len) {
-        if(screen==SCREEN_LIVE) {
+        if(screen==SCREEN_SYSTEM&&system_capable&&elapsed(last_system,3000))request_system();
+        else if(screen==SCREEN_LIVE) {
             if(live_exit) {if(begin(P_LIVE_STOP,NULL,0,JOB_OTHER)){screen=SCREEN_CHAT;live_exit=live_shutter=false;}}
             else if(live_shutter) {if(begin(P_CAPTURE,NULL,0,JOB_CAPTURE)){screen=SCREEN_LIVE;live_shutter=false;}}
             else if(elapsed(last_live,66)) {if(begin(P_LIVE_FRAME,NULL,0,JOB_LIVE))last_live=clock();}
@@ -1110,7 +1257,7 @@ static void choose_message(void) {
 }
 static void scroll_selected(void) {
     int y=7;
-    for(uint8_t i=0;i<selected_message;i++)y+=messages[i].height+7;
+    for(uint8_t i=0;i<selected_message;i++)y+=messages[i].height+display_gap(display);
     follow=false;
     if(y<scroll)scroll=y;
     else if(y+messages[selected_message].height>scroll+CHAT_H)scroll=y;
@@ -1172,6 +1319,9 @@ static void press(kb_lkey_t key) {
             switch(menu_select){
                 case MENU_EXIT:exiting=true;break;
                 case MENU_INFO:screen=SCREEN_INFO;break;
+                case MENU_SYSTEM:screen=SCREEN_SYSTEM;system_loaded=false;request_system();break;
+                case MENU_POWER:screen=SCREEN_POWER;power_choice=0;break;
+                case MENU_DISPLAY:display_draft=display;display_row=0;screen=SCREEN_DISPLAY;break;
                 case MENU_SETUP:setup_confirm=0;screen=SCREEN_SETUP_CONFIRM;break;
                 case MENU_SAVED:
                     if(!photo_attached){list_focus_id=0;moving=false;move_job=MOVE_IDLE;list_refresh=false;go_list(0);}
@@ -1210,6 +1360,44 @@ static void press(kb_lkey_t key) {
             theme_index=key==kb_Key2nd?0:(uint8_t)((theme_index+THEME_COUNT+(key==kb_KeyRight?1:-1))%THEME_COUNT);
             palette();notice[0]=0;
         }
+    } else if(screen==SCREEN_DISPLAY) {
+        if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_MENU;notice[0]=0;}
+        else if(key==kb_KeyUp||key==kb_KeyDown)display_row^=1;
+        else if(key==kb_KeyLeft||key==kb_KeyRight){
+            if(display_row==0)display_draft.scale=display_draft.scale==1?2:1;
+            else display_draft.spacing=(uint8_t)((display_draft.spacing+3+(key==kb_KeyRight?1:-1))%3);
+            notice[0]=0;
+        }else if(key==kb_Key2nd){display_draft=(display_t){1,1};notice[0]=0;}
+        else if(key==kb_KeyEnter){
+            apply_display(display_draft);
+            ti_SetGCBehavior(theme_before_gc,theme_after_gc);
+            bool saved=display_save(display);
+            ti_SetGCBehavior(NULL,NULL);
+            note(saved?"Display settings saved":"Display active; could not archive setting");
+        }
+    } else if(screen==SCREEN_SYSTEM) {
+        if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_MENU;notice[0]=0;}
+        else if(key==kb_KeyEnter&&job==JOB_NONE)request_system();
+    } else if(screen==SCREEN_POWER) {
+        if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_MENU;notice[0]=0;}
+        else if(key==kb_KeyUp&&power_choice)power_choice--;
+        else if(key==kb_KeyDown&&power_choice<2)power_choice++;
+        else if(key==kb_KeyEnter&&job==JOB_NONE){
+            if(power_choice==2)screen=SCREEN_MENU;
+            else {power_confirm=0;screen=SCREEN_POWER_CONFIRM;notice[0]=0;}
+        }
+    } else if(screen==SCREEN_POWER_CONFIRM) {
+        if(job==JOB_POWER)return;
+        if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_POWER;notice[0]=0;}
+        else if(key==kb_KeyLeft||key==kb_KeyRight)power_confirm^=1;
+        else if(key==kb_KeyEnter){
+            if(!power_confirm){screen=SCREEN_POWER;notice[0]=0;}
+            else if(!power_capable)note("Pi is not connected or needs update");
+            else if(photo_attached)note("Discard attached photo first");
+            else {uint8_t action=power_choice;begin(P_POWER,&action,1,JOB_POWER);}
+        }
+    } else if(screen==SCREEN_POWER_RESULT) {
+        if(key==kb_KeyClear||key==kb_KeyMode||key==kb_KeyEnter){screen=SCREEN_CHAT;notice[0]=0;}
     } else if(screen==SCREEN_GUIDE||screen==SCREEN_RELEASE_NOTES) {
         if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_MENU;doc_scroll=0;}
         else if(screen==SCREEN_GUIDE&&(key==kb_KeyLeft||key==kb_KeyRight)){
@@ -1363,7 +1551,7 @@ int main(void) {
             note("Pi84 update running successfully.");
         }
     }
-    theme_saved=theme_index=theme_load();graphics_start();
+    theme_saved=theme_index=theme_load();display=display_load();graphics_start();
     usb_error_t err=usb_Init(usb_event,NULL,srl_GetCDCStandardDescriptors(),USB_DEFAULT_INIT_FLAGS);
     if(err!=USB_SUCCESS) {strcpy(status,"USB ERROR");note("USB init failed - relaunch");}
     kb_lkey_t previous=0;clock_t repeat=clock();bool repeating=false;

@@ -164,3 +164,25 @@ the original page using CHAT_LIST. New chats are inserted at the top; opening,
 renaming or replying does not alter their positions. Invalid IDs, destinations,
 or commit flags return ERROR. Chat renaming uses the unchanged CHAT_RENAME.
 The theme setting is local to the calculator, not sent over USB.
+
+## v0.3.4 system information and power control
+
+| Kind | Name | Payload |
+|---:|---|---|
+| 25 | SYSTEM_GET | Empty |
+| 26 | POWER | Single byte: 0 reboot, 1 poweroff |
+| 155 | SYSTEM_STATE | Pi version u32, temperature in tenths C i16, RAM total and available MiB u16 each, CPU percent u8, uptime seconds u32 |
+
+FEATURES (154) bit 0 still advertises conversation ordering; bit 1
+advertises system information; bit 2 advertises power controls. Legacy
+clients and Pi versions continue to work. The response is followed by
+DONE or ERROR. Unavailable values are encoded as temperature -32768,
+RAM total 0, CPU 255, or uptime 0xffffffff. The Pi samples CPU counters
+over 200 ms and serves telemetry only on request. The calculator refreshes
+every three seconds only while its system screen is open.
+
+POWER only accepts enumerated commands on the physical Pi84 link. It
+rejects pending OTA probation, a duplicate/pending power action and
+invalid payloads. Linux PID 1 schedules an orderly action four seconds
+later; DONE means the request was scheduled, not that shutdown is complete.
+The calculator requires a confirmation with Cancel selected by default.

@@ -1,0 +1,198 @@
+name: Pi84 build and signed release
+
+on:
+  push:
+    branches: [main, 'pi84/**']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a signed OTA release (requires environment approval and signing key)'
+        type: boolean
+        required: true
+        default: false
+      expected_version:
+        description: 'For publishing, enter the exact version, e.g. 0.3.4'
+        type: string
+        required: false
+        default: ''
+
+# Build and test without production credentials. Only the protected release
+# job gets contents:write and the environment signing secret.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout the exact commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Install pinned CEdev and test dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 3 --max-time 240 \
+            https://github.com/CE-Programming/toolchain/releases/download/v15.0/CEdev-Linux.tar.gz \
+            --output "$RUNNER_TEMP/CEdev.tar.gz"
+          echo "85f4794a617b134249a9cba8a084414e86e16d2a68377b1d72ace30c636dbdf9  $RUNNER_TEMP/CEdev.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/CEdev.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/CEdev/bin" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/pi84-venv"
+          "$RUNNER_TEMP/pi84-venv/bin/python" -m pip install --disable-pip-version-check \
+            'pyserial==3.5' 'requests==2.34.2' 'Pillow==13.0.0'
+          echo "$RUNNER_TEMP/pi84-venv/bin" >> "$GITHUB_PATH"
+      - name: Compile A/B slots, launcher and runtime
+        run: python tools/build_release.py
+      - name: Run regression tests and runtime self-test
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONPATH=pi python -m unittest discover -s tests -v
+          PYTHONPATH=pi python -m pi84 --self-test
+          for f in pi/install.sh pi/doctor.sh pi/native/install.sh; do bash -n "$f"; done
+      - name: Prepare unsigned release artifact and notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-release
+          cp release/P84A.8xp release/P84B.8xp release/PI84.8xp release/clibs.8xg release/pi84-runtime.tar.gz ci-release/
+          cp docs/RELEASE-SUMMARY.md ci-release/release-notes.md
+          PYTHONPATH=pi python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          from pi84 import __version__
+          from pi84.release_format import read_manifest, version_number
+          out=Path("ci-release")
+          raw=(out/"pi84-runtime.tar.gz").read_bytes()
+          version_number(__version__)
+          assert Path("pi/VERSION").read_text().strip()==__version__
+          notes=json.loads(Path("calculator/release_notes.json").read_text())
+          assert notes["version"]==__version__
+          manifest={"format":1,"version":__version__,"asset":"pi84-runtime.tar.gz",
+                    "size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+          encoded=(json.dumps(manifest,sort_keys=True,separators=(",",":"))+"\n").encode()
+          read_manifest(encoded)
+          (out/"pi84-manifest.json").write_bytes(encoded)
+          PY
+          (cd ci-release && sha256sum P84A.8xp P84B.8xp PI84.8xp clibs.8xg pi84-runtime.tar.gz pi84-manifest.json release-notes.md > SHA256SUMS)
+      - name: Upload tested unsigned package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: pi84-tested-unsigned
+          path: ci-release/
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    # Never sign on push, PR, tag, branch or ordinary dry-run. The owner
+    # explicitly dispatches from main, enters the version and approves
+    # this job through the Pi84-Release environment.
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: Pi84-Release
+    concurrency:
+      group: pi84-signed-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Download only the tested artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: pi84-tested-unsigned
+          path: ci-release
+      - name: Validate version, hashes and release availability
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd ci-release && sha256sum --check SHA256SUMS)
+          python3 - <<'PY'
+          import hashlib,json,os,re,tarfile
+          from pathlib import Path
+          d=Path("ci-release")
+          m=json.loads((d/"pi84-manifest.json").read_text())
+          v=m["version"]
+          assert re.fullmatch(r"(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})",v)
+          assert all(0<=int(x)<=255 for x in v.split("."))
+          assert v==os.environ["EXPECTED_VERSION"],"Expected version must match the tested runtime."
+          assert m["asset"]=="pi84-runtime.tar.gz" and m["format"]==1
+          raw=(d/m["asset"]).read_bytes()
+          assert len(raw)==m["size"] and hashlib.sha256(raw).hexdigest()==m["sha256"]
+          with tarfile.open(d/m["asset"],"r:gz") as tar:
+              assert tar.extractfile("VERSION").read(40).decode().strip()==v
+          with open(os.environ["GITHUB_ENV"],"a") as env:
+              env.write(f"PI84_VERSION={v}\n")
+          PY
+          # Compare against the newest published version; do not overwrite
+          # signed releases, accidentally re-publish the current build, or
+          # accept a release on an old/ambiguous version tag.
+          export PI84_VERSION="$(python3 -c 'import json;print(json.load(open("ci-release/pi84-manifest.json"))["version"])')"
+          latest="$(gh release view --repo "$GH_REPO" --json tagName --jq .tagName)"
+          LATEST_TAG="$latest" python3 - <<'PY'
+          import os,re
+          old=os.environ["LATEST_TAG"].removeprefix("v")
+          new=os.environ["PI84_VERSION"]
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",old),"Unexpected latest release tag"
+          assert tuple(map(int,new.split(".")))>tuple(map(int,old.split("."))),"Version must be newer than Latest"
+          PY
+          if gh release view "v$PI84_VERSION" --repo "$GH_REPO" >/dev/null 2>&1 || \
+             gh release view "$PI84_VERSION" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "A release for this version already exists. Refusing to overwrite it."
+            exit 1
+          fi
+          refs="$(gh api "repos/$GH_REPO/git/matching-refs/tags/v$PI84_VERSION" --jq '.[].ref')"
+          if grep -Fxq "refs/tags/v$PI84_VERSION" <<< "$refs"; then
+            echo "The release tag already exists. Refusing to overwrite it."
+            exit 1
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" || {
+            echo "main changed since the build. Run the workflow again for the new commit."
+            exit 1
+          }
+      - name: Sign the tested manifest
+        shell: bash
+        env:
+          PI84_SIGNING_KEY: ${{ secrets.PI84_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          # Key exists only for this step; it is never stored in an artifact,
+          # printed, committed, passed as a command argument, or used by
+          # code from an untrusted PR. Owner approval is mandatory.
+          test -n "$PI84_SIGNING_KEY" || { echo "Configure the protected environment secret first."; exit 1; }
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/pi84-signing-key-XXXXXX")"
+          pub="$(mktemp "$RUNNER_TEMP/pi84-signing-pub-XXXXXX")"
+          trap 'rm -f "$key" "$pub"' EXIT
+          printf '%s\n' "$PI84_SIGNING_KEY" > "$key"
+          unset PI84_SIGNING_KEY
+          openssl pkey -in "$key" -pubout -out "$pub"
+          openssl pkeyutl -sign -inkey "$key" -rawin -in ci-release/pi84-manifest.json -out ci-release/pi84-manifest.sig
+          test "$(wc -c < ci-release/pi84-manifest.sig)" -eq 64
+          openssl pkeyutl -verify -pubin -inkey "$pub" -rawin -in ci-release/pi84-manifest.json -sigfile ci-release/pi84-manifest.sig
+      - name: Create draft with complete assets, then publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="v$PI84_VERSION"
+          gh release create "$tag" ci-release/pi84-manifest.json ci-release/pi84-manifest.sig \
+            ci-release/pi84-runtime.tar.gz ci-release/P84A.8xp ci-release/P84B.8xp \
+            ci-release/PI84.8xp ci-release/clibs.8xg \
+            --repo "$GH_REPO" --target "$GITHUB_SHA" --title "Pi84 $tag" \
+            --notes-file ci-release/release-notes.md --draft
+          # A failed asset upload must leave a draft, not an incomplete Latest.
+          gh release view "$tag" --repo "$GH_REPO" --json assets --jq '.assets[].name' | sort > "$RUNNER_TEMP/pi84-assets"
+          printf '%s\n' P84A.8xp P84B.8xp PI84.8xp clibs.8xg pi84-manifest.json pi84-manifest.sig pi84-runtime.tar.gz | sort > "$RUNNER_TEMP/pi84-expected-assets"
+          diff -u "$RUNNER_TEMP/pi84-expected-assets" "$RUNNER_TEMP/pi84-assets"
+          gh release edit "$tag" --repo "$GH_REPO" --draft=false --latest

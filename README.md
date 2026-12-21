@@ -1,22 +1,39 @@
-# Pi84 v0.3.3 — TI-84 Plus CE AI chat
+# Pi84 v0.3.4 — TI-84 Plus CE AI chat
 
 A native calculator chat application and lightweight Raspberry Pi gateway for Groq. Pi84 uses the calculator as its user interface; **the AI inference runs at Groq, not on the Pi or calculator**.
 
-## v0.3.3 — December 20, 2026
+## v0.3.4 — December 20, 2026
 
-Compared with v0.3.2:
+Pi84 v0.3.4 adds full-resolution 12MP photo capture with improved autofocus and compression, a Pi system information page, customizable chat text size and bubble spacing, and safe restart/shutdown controls. This update also migrates unchanged configuration defaults while preserving saved settings and conversations, refreshes the built-in guide, and introduces an automated GitHub build and release workflow.
 
-- Reorganized the scrollable settings menu with **Exit Pi84** first and **Start Wi-Fi / API setup** last. Confirm setup explicitly before starting it.
-- Permanent **MODE: Menu** hint in the chat header and a wider chat scrollbar, with arrows indicating additional history pages.
-- **Themes**: Classic dark, Light paper, Midnight blue, Forest green, Lavender, Amber terminal. Preview with LEFT/RIGHT, 2nd restores the default preview, ENTER saves the theme in the calculator's archived P84THEME AppVar, CLEAR restores the last confirmed theme. Photo palette is unchanged.
-- **Saved conversations**: ALPHA opens the existing title editor; 2nd visually lifts a conversation, UP/DOWN previews a move across pages, 2nd commits and CLEAR cancels. Existing chats retain their initial order, new chats start at the top, and replies/opening/renaming do not reorder them.
-- The offline User guide and Latest update document current controls and release date. Signed GitHub and receiver-paced A/B OTA behavior is unchanged.
 
-### Test signed GitHub-to-Pi-to-calculator OTA (recommended for upgrades)
+- High-resolution photos default to 4608 × 2592, 95% JPEG quality, explicit
+  capture-time autofocus and two seconds of preparation. The preview
+  stays 160 × 120. Oversized photos are re-encoded at lower quality
+  before any pixel dimensions are reduced. Actual sensor/driver support
+  and capture success depend on your camera and Pi.
+- MODE → **Pi system information** shows both software versions,
+  CPU temperature, CPU usage, RAM usage and uptime; refreshes while open.
+- MODE → **Display settings** changes chat font size (normal/large) and
+  bubble spacing (compact/normal/spacious), with a preview and archived
+  settings. Menu and editor text remain normal size.
+- MODE → **Pi power menu** lets you request an orderly Linux reboot or
+  shutdown. Cancel is the default on confirmation; firmware rejects
+  power actions during pending OTA probation. Wait until shutdown
+  finishes before disconnecting power.
+- Default migration updates unchanged camera dimensions to 12 MP, and
+  tracks shipped default baselines for future hotspot-name changes.
+  Customized settings, API credentials and saved networks are retained.
+- Existing signed OTA format and stable bootstrap are unchanged.
 
-If both devices already run v0.3.2 and the repository/public key are configured, **do not install this version manually first**. Extract this package on your computer, sign its supplied runtime using your existing private key, publish the three files in publish/ as assets on GitHub release tag **v0.3.3**, and mark the release Latest. Keep the private key outside your repository. In the old calculator app choose MODE → Check calculator update. Watch `sudo journalctl -u pi84 -f`. The backend should stage, restart, pass probation, and send the new calculator slot. Success means v0.3.3 in the top bar and running_confirmed in the Pi journal.
+### GitHub Actions and signed OTA updates
 
-For a local USB-only OTA test instead, upgrade only the Pi folder and keep the calculator on v0.3.2 until it receives the new slot automatically. Back up the calculator and database first; do not keep retrying a failed archive/transfer without checking the diagnostic.
+See [docs/ACTIONS.md](docs/ACTIONS.md) for the new automated build and
+protected signing workflow. Run an unsigned build first. The existing
+offline/manual signing path remains supported. Do not expose the private
+key in Git or chat. On a v0.3.3 device, use MODE → Check for update
+after publishing a **signed** v0.3.4 release, then verify both versions
+and `running_confirmed`. See [OTA.md](OTA.md) for recovery instructions.
 
 ## Retained v0.3.1 OTA repair
 
@@ -86,9 +103,9 @@ No SD-card reflash is required. Back up your calculator with TI Connect CE, and 
    cat /opt/pi84-current/VERSION
    ```
 
-   Expected version: 0.3.3. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
+   Expected version: 0.3.4. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
 
-4. For a local v0.3.3 OTA test, keep the v0.3.2 calculator app installed. Open it with the Pi connected and watch the SSH log. Select MODE → Check calculator update if needed. Confirm v0.3.3 in the top bar and `running_confirmed` in the Pi journal. Only use manual calculator transfer if the tested OTA path fails and you need recovery. Back up first.
+4. For a local v0.3.4 OTA test, keep the v0.3.3 calculator app installed. Open it with the Pi connected and watch the SSH log. Select MODE → Check calculator update if needed. Confirm v0.3.4 in the top bar and `running_confirmed` in the Pi journal. Only use manual calculator transfer if the tested OTA path fails and you need recovery. Back up first.
 
 ## Fresh installation
 
@@ -126,6 +143,9 @@ Select your Wi-Fi network and enter its password and API key; select an availabl
 | Editor settings | MODE → AI settings/Token limit/Usage; CLEAR back to editor |
 | Camera | Qwen only: ENTER opens live view; LEFT/RIGHT fit/fill; ENTER capture; CLEAR cancel |
 | Captured still | LEFT/RIGHT choose option; ENTER select (retake, attach in editor, or discard); CLEAR discard |
+| Display settings | MODE → Display settings; UP/DOWN select; LEFT/RIGHT preview; ENTER save; CLEAR cancel |
+| Pi information | MODE → Pi system information; ENTER refresh; CLEAR back |
+| Pi power menu | Select restart or shutdown then explicitly confirm; CLEAR cancels |
 | Themes | MODE → Themes; LEFT/RIGHT preview; 2nd default preview; ENTER save; CLEAR restore and back |
 | Saved conversations | MODE → Saved conversations; UP/DOWN select; ENTER open/new; ALPHA rename; 2nd lift/move/save; CLEAR cancels move; DEL then ENTER confirms deletion; LEFT/RIGHT change page |
 | Saved message | On chat press 2nd, UP/DOWN select a saved user message; ENTER edit/resend; RIGHT view saved photo if any; CLEAR deselect |
@@ -153,7 +173,7 @@ Reconnect the CSI ribbon with the Pi powered off and only with the proper connec
 rpicam-hello --list-cameras
 ```
 
-Pi84 uses rpicam-vid (or libcamera-vid) for a persistent 160x120 MJPEG viewfinder at a requested 15 frames/s, downconverted to a 216-color palette for USB and scaled to the calculator display. Each frame is pulled on demand rather than queued indefinitely. This is a target, **not a measured FPS guarantee** on a first-generation Zero W. The separate still capture defaults to 1920x1080; autofocus behavior depends on the driver and sensor. A working camera is not needed for normal chat. Nothing is sent to Groq until you submit a photo prompt; live preview and saved-photo viewing remain local. An attached photo submitted to Groq is saved along with a completed exchange.
+Pi84 uses rpicam-vid (or libcamera-vid) for a persistent 160x120 MJPEG viewfinder at a requested 15 frames/s, downconverted to a 216-color palette for USB and scaled to the calculator display. Each frame is pulled on demand rather than queued indefinitely. This is a target, **not a measured FPS guarantee** on a first-generation Zero W. The separate still capture defaults to 4608x2592; autofocus behavior depends on the driver and sensor. A working camera is not needed for normal chat. Nothing is sent to Groq until you submit a photo prompt; live preview and saved-photo viewing remain local. An attached photo submitted to Groq is saved along with a completed exchange.
 
 ## Conversation storage and privacy
 
