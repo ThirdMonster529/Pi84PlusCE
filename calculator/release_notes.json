@@ -1,11 +1,1 @@
-{
-  "version": "0.4.4",
-  "previous": "0.4.3",
-  "date": "2026-12-21",
-  "changes": [
-    "New centered update dialog shows the available version with Dismiss and Update. Dismiss is selected by default. LEFT / RIGHT selects; ENTER confirms; CLEAR dismisses.",
-    "Dismissed or attempted release versions are remembered across launches. Newer releases can prompt again. MODE > Check for update remains available.",
-    "The Pi stops auto-launching old v0.4.2 and v0.4.3 chat slots when an update is available, so recovery remains possible. The dedicated updater and animated progress bar are unchanged.",
-    "User guide and Latest update explain consent and manual retry."
-  ]
-}
+{"version":"0.4.5","previous":"0.4.4","date":"2026-12-21","changes":["Twelve presets, four named custom palettes, RGB controls and live chat preview.","Choose Small, Normal or Large text; rounded, square or minimal bubbles; left/right or full width; scrollbar and waiting animation.","Manage appearance in the HTTPS dashboard and explicitly sync it to or from the calculator. Older slots retain their settings.","OTA consent test: Dismiss or Update, with the same dedicated updater and rollback safeguards."]}

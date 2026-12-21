@@ -2,6 +2,6 @@
 #ifndef PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_DATE "2026-12-21"
-#define PI84_PREVIOUS_VERSION "0.4.3"
-#define PI84_RELEASE_CHANGES "- New centered update dialog shows the available version with Dismiss and Update. Dismiss is selected by default. LEFT / RIGHT selects; ENTER confirms; CLEAR dismisses.\n\n- Dismissed or attempted release versions are remembered across launches. Newer releases can prompt again. MODE > Check for update remains available.\n\n- The Pi stops auto-launching old v0.4.2 and v0.4.3 chat slots when an update is available, so recovery remains possible. The dedicated updater and animated progress bar are unchanged.\n\n- User guide and Latest update explain consent and manual retry."
+#define PI84_PREVIOUS_VERSION "0.4.4"
+#define PI84_RELEASE_CHANGES "- Twelve presets, four named custom palettes, RGB controls and live chat preview.\n\n- Choose Small, Normal or Large text; rounded, square or minimal bubbles; left/right or full width; scrollbar and waiting animation.\n\n- Manage appearance in the HTTPS dashboard and explicitly sync it to or from the calculator. Older slots retain their settings.\n\n- OTA consent test: Dismiss or Update, with the same dedicated updater and rollback safeguards."
 #endif

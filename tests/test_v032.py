@@ -75,7 +75,12 @@ class GuideTests(unittest.TestCase):
         self.assertIn('#define PI84_RELEASE_CHANGES '+expected,header)
         version_header=(ROOT/"calculator/src/version.h").read_text()
         self.assertIn('#define PI84_VERSION_STR "'+__version__+'"',version_header)
-        self.assertIn("User guide"," ".join(notes["changes"]))
-        self.assertIn("Latest update"," ".join(notes["changes"]))
+        # Every release must keep the two actual menu entries and their actions.
+        # Requiring literal feature names in release-note prose would reject
+        # unrelated updates even though both screens remain available.
+        main=(ROOT/"calculator/src/main.c").read_text()
+        for label,action in (("User guide","MENU_GUIDE"),("Latest update","MENU_LATEST")):
+            self.assertIn('"'+label+'"',main)
+            self.assertIn("case "+action+":",main)
 
 if __name__=="__main__":unittest.main()

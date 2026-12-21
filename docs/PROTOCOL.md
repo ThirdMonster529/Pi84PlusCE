@@ -248,3 +248,9 @@ running report from a pre-v0.4.2 modern chat app also suppresses an automatic
 flags-1 request. Explicit flags 3 and dedicated-helper flags 1 without a
 matching legacy chat report retain the existing wire transfer. Old backends
 are safe to contact manually; new clients do not send flags 13 to them.
+
+## v0.4.5 appearance sync
+
+FEATURES bit 6 (0x40) advertises optional appearance sync. Requests 30 LOOK_GET (empty), 31 LOOK_SET (152-byte record). LOOK_GET replies 161 LOOK_STATE then DONE. LOOK_SET validates and atomically saves the library, then DONE. Errors leave the previous valid Pi snapshot unchanged. Neither request includes API keys or chat contents. The calculator explicitly confirms replacement in each direction.
+
+The P84L record is magic (4), active theme (1), font, spacing, shape, full width, scrollbar, animation (6), four profiles (each 13-byte NUL-terminated ASCII name and 21 RGB bytes: background, user, AI, text, accent, bar, selection), reserved zero bytes (4), XOR of bytes 0–150 with 0xA5 (1). Frame CRC protects the wire; the record checksum detects simple storage corruption, not malicious tampering. Invalid selections, unreadable text, and invalid options are rejected.

@@ -11,6 +11,7 @@ import sqlite3
 import serial
 from serial.tools import list_ports
 
+from . import appearance
 from . import protocol as p
 from . import camera, groq, update_assets, preferences, calc_ota, remote_update, system_info, providers, tools_panel
 from . import __version__
@@ -291,6 +292,14 @@ class Session:
         try:
             if frame.kind in (p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,p.CHAT_DELETE,p.CHAT_CURRENT,p.USAGE_GET,p.CHAT_MOVE) or (frame.kind==p.NEW_CHAT and self.modern):
                 self.management(frame,cancel)
+            elif frame.kind in (p.LOOK_GET, p.LOOK_SET):
+                if frame.kind == p.LOOK_GET:
+                    if frame.payload:
+                        raise ValueError("Invalid appearance request.")
+                    raw = appearance.load(self.cfg.path.parent, required=True)
+                    self.emit(p.LOOK_STATE,frame.request,raw,cancel)
+                else:
+                    appearance.save(self.cfg.path.parent,frame.payload)
             elif frame.kind in (p.TOOL_LIST,p.TOOL_ACTION):
                 self.ensure_history()
                 if frame.kind==p.TOOL_LIST:tools_panel.panel(self,frame,cancel)
@@ -451,7 +460,7 @@ class Session:
             self.emit(p.STATUS, payload=self.network.status())
             self.prefs()
             self.emit(p.UPDATE_CAPS,payload=b"\x01")
-            self.emit(p.FEATURES,payload=b"\x3f")
+            self.emit(p.FEATURES,payload=b"\x7f")
             return
         if not self.handshake:
             return
@@ -502,7 +511,7 @@ class Session:
                 self.emit(p.DONE, frame.request)
             elif frame.kind in (p.CHAT, p.CAPTURE, p.IMAGE_CHAT, p.UPDATE_CHECK,
                                 p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,
-                                p.CHAT_DELETE,p.EDIT_CHAT,p.LIVE_FRAME,p.LIVE_STOP,p.CHAT_CURRENT,p.USAGE_GET,p.NEW_CHAT,p.SAVED_PHOTO,p.CHAT_MOVE,p.SYSTEM_GET,p.POWER,p.TOOL_LIST,p.TOOL_ACTION,p.ROLLBACK):
+                                p.CHAT_DELETE,p.EDIT_CHAT,p.LIVE_FRAME,p.LIVE_STOP,p.CHAT_CURRENT,p.USAGE_GET,p.NEW_CHAT,p.SAVED_PHOTO,p.CHAT_MOVE,p.SYSTEM_GET,p.POWER,p.TOOL_LIST,p.TOOL_ACTION,p.ROLLBACK,p.LOOK_GET,p.LOOK_SET):
                 cancel = threading.Event()
                 self.active = (frame.request, cancel)
                 if frame.kind in (p.UPDATE_CHECK,p.ROLLBACK):

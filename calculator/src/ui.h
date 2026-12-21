@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 #define UI_COLORS 13
-#define THEME_COUNT 6
+#define THEME_COUNT 12
 extern const char *const theme_names[THEME_COUNT];
 extern const uint8_t theme_rgb[THEME_COUNT][UI_COLORS][3];
 

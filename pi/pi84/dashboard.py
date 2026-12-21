@@ -12,12 +12,12 @@ import threading
 import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, urlencode
-from . import __version__, providers, groq, system_info
+from . import __version__, providers, groq, system_info, appearance
 from .history import History, MAX_ID
 
 CSS="""*{box-sizing:border-box}body{margin:0;background:#0b1420;color:#edf4fa;font:15px system-ui,sans-serif}header,main{max-width:1020px;margin:auto;padding:20px}header{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid #263b50}a{color:#8dded9;text-decoration:none}nav{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:18px}nav a,button,.btn{padding:10px 14px;background:#1c3445;border:1px solid #39576b;border-radius:8px;color:#e5f9f8;font:inherit;display:inline-block}button{cursor:pointer}button.primary,.primary{background:#83dfce;color:#102a32;border:0;font-weight:700}h1{margin:0;font-size:26px}h2{font-size:19px;margin:0 0 14px}h3{font-size:16px}p{line-height:1.5}small,.muted{color:#9db0bf}section,article{background:#142331;border:1px solid #2b4050;border-radius:12px;padding:18px;margin:0 0 14px}label{display:block;margin:12px 0 5px;font-weight:600}input,textarea,select{width:100%;max-width:100%;padding:11px;border:1px solid #496275;background:#0b1722;color:#f1f5f8;border-radius:7px;font:inherit}input[type=checkbox]{width:auto}textarea{min-height:100px;resize:vertical}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.grid section{margin:0}.value{font-size:24px;font-weight:650;overflow-wrap:anywhere}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.row>*{max-width:100%}.row input{flex:1;min-width:120px}.msg{white-space:pre-wrap;overflow-wrap:anywhere;max-width:88%;padding:12px;border-radius:10px;background:#1f3546;margin-bottom:12px}.user{margin-left:auto;background:#294943}.error{color:#ffc4af}.ok{color:#9be8c6}img{width:100%;max-height:420px;object-fit:contain;background:#09121b;border-radius:6px}pre{white-space:pre-wrap;overflow-wrap:anywhere}form{margin:10px 0}button{margin-top:8px}@media(max-width:600px){header,main{padding:14px}nav a{padding:8px}.msg{max-width:100%}}"""
 MAX_PIN_ATTEMPTS=5
-TABS=(("","Overview"),("chats","Conversations"),("photos","Photos"),("favorites","Favorites"),("providers","AI providers"),("preferences","Preferences"),("wifi","Wi-Fi"))
+TABS=(("","Overview"),("chats","Conversations"),("photos","Photos"),("favorites","Favorites"),("providers","AI providers"),("preferences","Preferences"),("appearance","Appearance"),("wifi","Wi-Fi"))
 def esc(x):return html.escape(str(x),quote=True)
 def url(path,**params):return "/"+path+("?" + urlencode(params) if params else "")
 def button(label,cls=""):return f'<button class="{cls}" type="submit">{esc(label)}</button>'
@@ -194,6 +194,9 @@ class Dashboard:
 
     def action(self,action,f):
         if (self.cfg.path.parent/"ota-pending.json").exists():raise ValueError("Wait for update probation to finish.")
+        if action in ("appearance","theme_save","theme_delete"):
+            appearance.update(self.cfg.path.parent,action,f)
+            return "appearance",{},"Appearance saved on Pi. On calculator: Themes, press - twice to load."
         if action=="provider":
             providers.save(self.cfg,f.get("provider"),f.get("model","").strip(),f.get("key","").strip(),
                            f.get("base","").strip(),f.get("vision")=="1",clear_key=f.get("clear_key")=="1")
@@ -276,6 +279,8 @@ class Dashboard:
             body=f'<input type="hidden" name="provider" value="{selected}">'+(field("API base URL","base",entry.base,extra='maxlength="240" required') if selected=="compatible" else f'<p>{esc(entry.base)}</p>')+field("Model ID","model",entry.model,extra='maxlength="120" list="models" required')+f'<datalist id="models">{opts}</datalist>'+field("API key (blank keeps saved key)","key",typ="password",extra='maxlength="400" autocomplete="new-password"')+(check("Forget saved key","clear_key") if selected=="compatible" else "")+(check("This model supports image inputs","vision",entry.vision) if selected!="groq" else "<small>Qwen supports photos; GPT-OSS is text only.</small>")+button("Save and select","primary")
             b+=f'<section><h2>{esc(entry.label)}</h2>'+form(csrf,"provider",body)+form(csrf,"models",f'<input type="hidden" name="provider" value="{selected}">'+button("Load available model IDs"))+'<small>For a compatible server on your own LAN, an HTTP private IP can be used without a secret. Internet endpoints require HTTPS. Provider terms and billing apply. Photos are sent only when submitted.</small></section>'
             return b
+        if path=="appearance":
+            return appearance_page(self.cfg.path.parent,csrf)
         if path=="preferences":
             options=''.join(f'<option value="{n}" {"selected" if v.get("context_chars")==n else ""}>{n} characters</option>' for n in (2500,4500,8000,12000))
             return '<section><h2>Personalize AI</h2>'+form(csrf,"preferences",f'<label>Custom instructions<textarea name="instructions" maxlength="480">{esc(v.get("instructions",""))}</textarea></label>'+check("Automatic local conversation titles","titles",v.get("auto_titles"))+check("Smart context (local older-turn excerpts)","smart",v.get("smart_context"))+f'<label>Context character budget<select name="budget">{options}</select></label><p class="muted">Larger context consumes more tokens. Older conversations remain stored even if omitted from a request.</p>'+button("Save settings","primary"))+'</section>'
@@ -291,3 +296,37 @@ class Dashboard:
 def preferred_models(provider):
     if provider=="groq":return (providers.preferences.GPT,providers.preferences.QWEN)
     return ()
+
+def appearance_page(directory,csrf):
+    a=appearance
+    b=a.load(directory)
+    def select(label,field,choices,active):
+        opts="".join(f'<option value="{i}" {"selected" if i==active else ""}>{esc(n)}</option>' for i,n in choices)
+        return f'<label>{esc(label)}<select name="{field}">{opts}</select></label>'
+    def preview(cols):
+        bg,user,ai,fg,accent,bar,focus=map(a.hexcolor,cols)
+        radius=("12px","0","0")[b[7]]
+        width="100%" if b[8] else "75%"
+        size=(12,15,21)[b[5]]
+        gap=(4,8,14)[b[6]]
+        style=f"max-width:340px;background:{bg};color:{fg};padding:10px;font-size:{size}px"
+        def msg(who,col,align):
+            fill=bg if b[7]==2 else col
+            return f'<div style="width:{width};background:{fill};border-radius:{radius};border-{align}:3px solid {accent};padding:8px;margin-{ "left" if align=="right" else "right"}:auto;margin-top:{gap}px">{who}</div>'
+        return f'<div style="{style}"><div style="background:{bar};padding:6px">Pi84 · Ready</div>'+msg("Hello!",ai,"left")+msg("Hi there!",user,"right")+f'<div style="margin-top:8px;border:1px solid {focus};padding:5px">Type a message...</div></div>'
+    options=[(i,a.name(b,i)) for i in range(a.FIRST+a.CUSTOM) if a.name(b,i)]
+    body=select("Active theme","active",options,b[4])
+    for i,(label,opts) in enumerate(a.FIELDS):
+        body+=select(label,f"v{i}",enumerate(opts),b[5+i])
+    out='<section><h2>Calculator appearance</h2><p>Changes are stored on your Pi. First send your current calculator library with + twice in Themes; after editing, press - twice in Themes to load this library. Sync replaces the destination library.</p>'+preview(a.colors(b,b[4]))+form(csrf,"appearance",body+button("Save appearance","primary"))+'</section>'
+    for i in range(a.CUSTOM):
+        title=a.name(b,a.FIRST+i)
+        cols=a.colors(b,a.FIRST+i) if title else a.PRESETS[0]
+        body=f'<input type="hidden" name="slot" value="{i}">'+field("Theme name","name",title or f"Custom {i+1}",extra='maxlength="12" required')
+        body+='<div class="grid">'+''.join(field(label,f"c{j}",a.hexcolor(col),"color") for j,(label,col) in enumerate(zip(a.LABELS,cols)))+'</div>'
+        body+=check("Make active","activate")+button("Save theme","primary")
+        out+=f'<section><h2>{esc(title or f"Custom slot {i+1}")}</h2>'+preview(cols)+form(csrf,"theme_save",body)
+        if title:
+            out+=form(csrf,"theme_delete",f'<input type="hidden" name="slot" value="{i}">'+check("Confirm removal","confirm")+button("Remove theme"))
+        out+='</section>'
+    return out

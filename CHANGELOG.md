@@ -1,3 +1,7 @@
+# v0.4.5 — 2026-12-21
+
+Pi84 v0.4.5 expands appearance customization with twelve presets, four named custom palettes, a live RGB editor, small/normal/large chat text, rounded/square/minimal bubbles, full-width messages, and scrollbar and waiting-animation toggles. The HTTPS dashboard adds color pickers and explicit two-way theme-library sync. This release also exercises the optional OTA prompt introduced in v0.4.4 and retains the dedicated updater and rollback safeguards.
+
 # v0.4.4 — 2026-12-21
 
 Pi84 v0.4.4 adds a centered, optional update prompt with Dismiss and Update buttons, showing the available version before launching the dedicated updater. Dismissals and attempted versions are remembered across app launches, and manual update checks remain available. The Pi also stops auto-triggering older v0.4.2 and v0.4.3 chat slots, making recovery safer after a problematic update. The signed update process, animated updater and saved conversations are unchanged.
