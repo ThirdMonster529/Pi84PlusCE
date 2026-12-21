@@ -1,11 +1,9 @@
 {
-  "version": "0.4.2",
-  "previous": "0.4.1",
+  "version": "0.4.3",
+  "previous": "0.4.2",
   "date": "2026-12-21",
   "changes": [
-    "Dedicated lightweight P84UPD updater exits the chat app before allocating the incoming calculator program, reducing RAM usage.",
-    "Animated progress shows actual received bytes, checksum verification, installation and reconnect stages. RAM is checked before modifying the inactive slot; the working slot is preserved.",
-    "Manual and automatic update checks use the standalone updater. New installations and existing calculators need P84UPD.8xp once. Older versions can start P84UPD directly from the program shell.",
-    "User guide and Latest update explain the new update procedure and recovery."
+    "OTA test release. Confirm the Pi and calculator both update to v0.4.3 using the dedicated P84UPD updater from v0.4.2.",
+    "No feature or settings changes. Existing conversations and previous calculator slot remain intact. The User guide and Latest update sections remain available."
   ]
 }

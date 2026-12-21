@@ -1,6 +1,12 @@
-# Pi84 v0.4.2 — TI-84 Plus CE AI chat
+# Pi84 v0.4.3 — TI-84 Plus CE AI chat
 
 A native calculator chat application and lightweight Raspberry Pi gateway for Groq, OpenAI and compatible chat servers. Pi84 uses the calculator as its user interface; **inference runs on the selected AI server, not on the Pi or calculator**.
+
+## v0.4.3 — December 21, 2026 (OTA test)
+
+Pi84 v0.4.3 is a minimal OTA test release. The version number and release notes have been updated to verify that the dedicated P84UPD updater introduced in v0.4.2 can download, verify, install and launch a new calculator version, and that the Pi updates itself through the signed release process. No new features or settings changes are included; keep your existing P84UPD installed.
+
+**Test from v0.4.2:** With the Pi online and the v0.4.2 chat and P84UPD already installed, open Pi84, press MODE, and choose Check for update. Do not manually transfer the new calculator files. Verify v0.4.3 appears in the top bar and `--update-status` reports both versions at 0.4.3 with `running_confirmed`.
 
 ## v0.4.2 — December 21, 2026
 
@@ -155,9 +161,9 @@ No SD-card reflash is required. Back up your calculator with TI Connect CE, and 
    cat /opt/pi84-current/VERSION
    ```
 
-   Expected version: 0.4.2. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
+   Expected version: 0.4.3. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
 
-4. For a local v0.4.2 OTA test, keep the v0.4.1 calculator app installed and transfer P84UPD.8xp once. Launch P84UPD with the Pi connected, watch the SSH log, and confirm v0.4.2 in the top bar and `running_confirmed` in the Pi journal. Back up first.
+4. For a local v0.4.3 OTA test, keep v0.4.2 and P84UPD already installed on the calculator. Open Pi84 with the Pi connected and choose MODE > Check for update. Confirm v0.4.3 in the top bar and `running_confirmed` in the Pi journal. Back up first.
 
 ## Fresh installation
 

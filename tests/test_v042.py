@@ -1,6 +1,7 @@
 """Standalone receiver storage, handoff, probe and end-to-end OTA regression."""
 import base64
 import ctypes as c
+import json
 import struct
 import tempfile
 import subprocess
@@ -16,6 +17,7 @@ from pi84.native_usb import entries
 
 ROOT=Path(__file__).resolve().parents[1]
 VERSION=version_number(__version__)
+PREVIOUS=version_number(json.loads((ROOT/"calculator/release_notes.json").read_text())["previous"])
 class Receiver(c.Structure):
     _fields_=[("source",c.c_uint8),("handle",c.c_uint8),("version",c.c_uint32),
               ("crc",c.c_uint32),("received",c.c_uint16),("offer",Record),
@@ -98,8 +100,11 @@ class UpdaterTests(unittest.TestCase):
         self.assertFalse(self.lib.slot_read(1,c.byref(Record())))
         self.assert_source()
     def test_full_real_payload_over_pty(self):
+        # Exercise the previous deployed version, not just a much older client.
+        self.lib.rx_init(c.byref(self.r),0,PREVIOUS)
+        self.source=self.put(0,PREVIOUS,b"\xef\x7bsource")
         with tempfile.TemporaryDirectory() as d, PTY(d) as link:
-            link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,0x401,1))
+            link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,PREVIOUS,1))
             header=link.receive(p.UPDATE_BEGIN,9).payload
             self.assertEqual(self.begin(header),0)
             self.assertEqual(self.lib.rx_commit(c.byref(self.r)),3)
