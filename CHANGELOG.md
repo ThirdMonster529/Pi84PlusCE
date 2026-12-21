@@ -1,5 +1,14 @@
 # Pi84 release history
 
+## v0.4.0 — 2026-12-20
+
+- Native nearby/saved Wi-Fi manager, chat search, editable favorite prompts, custom instructions and global saved-photo gallery.
+- Opt-in, password-protected local HTTPS dashboard with per-session CSRF protection, bounded requests, provider configuration and model ID discovery.
+- Separate Groq, OpenAI and compatible-server profiles with vision capability, key isolation and no automatic paid-provider fallback.
+- Local extractive context summaries, improved automatic titles, provider-reported quota snapshots and rate-limit cooldown; no extra API calls for titles/summaries.
+- Retained-runtime rollback request after a one-time stable bootstrap upgrade; automatic startup probation and calculator A/B recovery preserved.
+- Updated guides, menu and heading/list/code accents; signed runtime format unchanged.
+
 ## v0.3.4 — 2026-12-20
 
 - 12 MP default still capture, explicit autofocus, two-second preparation and compression before downscaling.

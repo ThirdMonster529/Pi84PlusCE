@@ -32,7 +32,7 @@ to inspect the built programs, runtime, hash manifest and release notes.
 2. Merge the tested version into main. Actions > Pi84 build and signed
    release > Run workflow. Choose main; to dry-run leave publish false.
    To publish, check publish and enter the exact expected version
-   (e.g. 0.3.4). The signing job is separate and runs only after successful
+   (e.g. 0.4.0). The signing job is separate and runs only after successful
    compilation/tests. Review the deployment request before approving.
 3. The job compares against Latest and rejects an existing tag or
    non-newer version; checks the artifact hash and version; signs the

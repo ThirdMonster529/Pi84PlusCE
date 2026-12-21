@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import ota
+import rollback
 from manual_ota import ManualOTA
 
 LOG=logging.getLogger("pi84.boot")
@@ -28,7 +29,7 @@ def run_backend(runtime, probation=False):
     health=Path("/run/pi84/backend-health.json")
     health.unlink(missing_ok=True)
     bridge=ManualOTA(runtime)
-    env=dict(os.environ,PI84_HEALTH_FILE=str(health),PI84_OTA_BRIDGE=str(bridge.directory))
+    env=dict(os.environ,PI84_HEALTH_FILE=str(health),PI84_OTA_BRIDGE=str(bridge.directory),PI84_ROLLBACK_BRIDGE="1")
     child=subprocess.Popen([sys.executable,"-m","pi84"],cwd=runtime,env=env)
     confirmed=False
     while child.poll() is None:
@@ -45,6 +46,11 @@ def run_backend(runtime, probation=False):
                 try:child.wait(timeout=45)
                 except subprocess.TimeoutExpired:child.kill();child.wait()
                 return 1,False,None
+            pending=ota.read_json(ota.PENDING,{})
+            if isinstance(pending,dict) and pending.get("old") and pending.get("new"):
+                if ota.version_number(pending["old"])<ota.version_number(pending["new"]):
+                    try:rollback.remember(ota.RELEASES/pending["old"],ota.RELEASES/pending["new"])
+                    except (OSError,ValueError):LOG.warning("Could not remember previous release for manual rollback.")
             ota.PENDING.unlink(missing_ok=True)
             confirmed=True
             LOG.info("New release survived startup probation.")
@@ -91,6 +97,10 @@ def main():
             old=ota.CURRENT.resolve()
             try:
                 ota.mark_pending(old,staged)
+                # A deliberate rollback is held at the previous version until a newer
+                # signed release appears; the same bad/undesired version won't reapply.
+                if ota.version_number(ota.current_version(staged))<ota.version_number(ota.current_version(old)):
+                    ota.atomic_json(ota.FAILED,{"version":ota.current_version(old)})
                 ota.activate(staged)
                 new=staged
                 LOG.info("Activated signed manual update %s; probation started.",ota.current_version(staged))

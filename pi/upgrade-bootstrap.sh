@@ -1,0 +1,47 @@
+#!/bin/bash
+# One author-approved local install of stable rollback bridge, not an OTA payload.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+[[ $EUID == 0 ]] || { echo "Run with sudo."; exit 1; }
+if [[ $# -eq 0 ]]; then previous=""
+elif [[ $# -eq 2 && "$1" == "--previous" && "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then previous="$2"
+else echo "Usage: sudo bash upgrade-bootstrap.sh [--previous VERSION]"; exit 2; fi
+[[ -L /opt/pi84-current && -d /opt/pi84-bootstrap ]] || { echo "Install Pi84 first."; exit 1; }
+[[ ! -e /var/lib/pi84/ota-pending.json ]] || { echo "Wait for OTA probation first."; exit 1; }
+# Validate explicit previous runtime before replacing the stable entry point.
+python3 - "$previous" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path("bootstrap").resolve()))
+import ota
+v=sys.argv[1]
+current=ota.CURRENT.resolve()
+if v:
+    p=ota.RELEASES/v
+    if p.is_symlink() or p.resolve().parent!=ota.RELEASES.resolve():raise SystemExit("Invalid retained path")
+    if ota.version_number(ota.current_version(p))>=ota.version_number(ota.current_version(current)):raise SystemExit("Previous must be older")
+PY
+systemctl stop pi84.service
+backup="$(mktemp -d /opt/pi84-bootstrap-backup-XXXXXX)"
+cp -a /opt/pi84-bootstrap/. "$backup/"
+restore() {
+    if [[ $? != 0 ]]; then
+        echo "Bootstrap upgrade failed; restoring previous bootstrap."
+        cp -a "$backup/." /opt/pi84-bootstrap/
+        systemctl start pi84.service || true
+    fi
+}
+trap restore EXIT
+cp bootstrap/*.py /opt/pi84-bootstrap/
+python3 - "$previous" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0,"/opt/pi84-bootstrap")
+import ota,rollback
+if sys.argv[1]:
+    rollback.remember(ota.RELEASES/sys.argv[1],ota.CURRENT.resolve())
+    if rollback.candidate(ota.CURRENT.resolve()) is None:raise SystemExit("Previous runtime did not pass ownership/path checks.")
+PY
+systemctl start pi84.service
+trap - EXIT
+echo "Bootstrap upgraded; previous bootstrap backup: $backup"

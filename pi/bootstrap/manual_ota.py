@@ -2,8 +2,11 @@
 import logging
 import re
 import time
+import subprocess
+import sys
 from pathlib import Path
 import ota
+import rollback
 
 LOG = logging.getLogger("pi84.ota")
 DIRECTORY = Path("/run/pi84/ota-bridge")
@@ -30,7 +33,7 @@ class ManualOTA:
         if not isinstance(req, dict):
             return None
         token, action = req.get("id"), req.get("action")
-        if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{32}", token) or action not in ("check", "apply"):
+        if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{32}", token) or action not in ("check", "apply", "rollback"):
             return None
         if (token, action) == self.seen:
             return None
@@ -47,6 +50,21 @@ class ManualOTA:
         self.staged = None
         if probation:
             self.reply(token, "busy")
+            return None
+        if action=="rollback":
+            target=rollback.candidate(self.runtime)
+            if target is None:
+                self.reply(token,"unavailable")
+            else:
+                try:
+                    subprocess.run([sys.executable,"-m","pi84","--self-test"],cwd=target,check=True,timeout=12,
+                                   stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                except (OSError,subprocess.SubprocessError):
+                    self.reply(token,"unavailable")
+                    return None
+                self.staged=(token,target)
+                self.staged_at=time.monotonic()
+                self.reply(token,"ready")
             return None
         cfg = ota.read_json(ota.CONFIG)
         if not cfg or not ota.PUBLIC.is_file():

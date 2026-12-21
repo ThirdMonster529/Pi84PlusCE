@@ -12,7 +12,7 @@ import serial
 from serial.tools import list_ports
 
 from . import protocol as p
-from . import camera, groq, update_assets, preferences, calc_ota, remote_update, system_info
+from . import camera, groq, update_assets, preferences, calc_ota, remote_update, system_info, providers, tools_panel
 from . import __version__
 from .history import History, LIST_SIZE
 
@@ -58,14 +58,17 @@ class Session:
 
     def prefs(self, request=0):
         self.emit(p.PREF_STATE, request, preferences.encode(self.cfg))
+        self.emit(p.PROVIDER_STATE,request,providers.preference_state(self.cfg))
 
     def usage(self, request=0, cancel=None):
         if self.store is None:
             return
-        minute, day, last, retry = self.store.usage(self.cfg.get("model"))
+        minute, day, last, retry = self.store.usage(providers.profile(self.cfg).usage_key)
         numbers = (*minute[:2], *day[:2], *last[:2])
         self.emit(p.USAGE_STATE, request, struct.pack("<6IBI", *(min(0xffffffff, n) for n in numbers),
                                                       (1 if last[2] else 0) | (2 if minute[2] and day[2] else 0),retry),cancel)
+        self.emit(p.QUOTA_STATE,request,struct.pack("<5I",*(0xffffffff if n is None else min(n,0xfffffffe)
+                  for n in self.store.quota(providers.profile(self.cfg).usage_key))),cancel)
 
     def send_page(self, request, page, cancel):
         rows, more = self.store.page(self.chat, page)
@@ -86,9 +89,14 @@ class Session:
         kind, raw, req = frame.kind, frame.payload, frame.request
         self.ensure_history()
         if kind == p.PREF_SET:
-            settings = preferences.decode(raw)
-            if self.image is not None and settings["model"] != preferences.QWEN:
-                raise groq.APIError("Discard attached photo before switching models.")
+            if len(raw)==5 and raw[0]==2 and preferences.encode(self.cfg)[0]==2:
+                settings=preferences.decode(bytes([0,max(1,raw[1])])+raw[2:])
+                settings.pop("model")
+            else:
+                settings = preferences.decode(raw)
+                if self.image is not None and settings["model"] != preferences.QWEN:
+                    raise groq.APIError("Discard attached photo before switching models.")
+                settings["provider"]="groq"
             self.close_live()
             self.cfg.update(**settings)
             notify=getattr(self.network,"settings_changed",None)
@@ -228,7 +236,33 @@ class Session:
                     self.active=None
                 self.update_request=None
 
+    def do_rollback(self, frame, cancel):
+        req=frame.request
+        try:
+            if frame.payload:raise ValueError("Invalid rollback request.")
+            state,ticket=remote_update.check(cancel,lambda:self.emit(p.UPDATE_PROGRESS,req,"Checking retained runtime...",cancel),action="rollback")
+            if state!="ready":
+                messages={"bootstrap_required":"Install v0.4.0 bootstrap once via SSH first.",
+                          "unavailable":"No retained previous verified runtime.",
+                          "busy":"Wait for update probation to finish."}
+                self.emit(p.UPDATE_NONE,req,messages.get(state,"Rollback unavailable."),cancel)
+                return
+            self.emit(p.UPDATE_PROGRESS,req,"Previous runtime ready. Restarting...",cancel)
+            self.emit(p.UPDATE_NONE,req,b"RESTART",cancel)
+            calc_ota.wait_ack(self.update_acks,calc_ota.ACK_RESTART,0,cancel,self.closed,time.monotonic()+15)
+            remote_update.apply(ticket)
+            self.restart_until=time.monotonic()+70
+        except (ValueError,calc_ota.TransferError,OSError):
+            self.emit(p.ERROR,req,"Rollback unavailable or cancelled.",cancel)
+        finally:
+            with self.lock:
+                if self.active and self.active[0]==req:self.active=None
+                self.update_request=None
+
     def do_job(self, frame, cancel):
+        if frame.kind == p.ROLLBACK:
+            self.do_rollback(frame,cancel)
+            return
         if frame.kind == p.UPDATE_CHECK:
             self.do_update(frame,cancel)
             return
@@ -237,6 +271,10 @@ class Session:
         try:
             if frame.kind in (p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,p.CHAT_DELETE,p.CHAT_CURRENT,p.USAGE_GET,p.CHAT_MOVE) or (frame.kind==p.NEW_CHAT and self.modern):
                 self.management(frame,cancel)
+            elif frame.kind in (p.TOOL_LIST,p.TOOL_ACTION):
+                self.ensure_history()
+                if frame.kind==p.TOOL_LIST:tools_panel.panel(self,frame,cancel)
+                else:is_preview=tools_panel.action(self,frame,cancel)
             elif frame.kind == p.SYSTEM_GET:
                 if frame.payload:
                     raise ValueError("Invalid system information request.")
@@ -250,8 +288,8 @@ class Session:
                 self.close_live()
                 self.image=None
             elif frame.kind == p.LIVE_FRAME:
-                if self.cfg.get("model") != preferences.QWEN:
-                    raise groq.APIError("Choose Qwen to use the camera.")
+                if not providers.profile(self.cfg).vision:
+                    raise groq.APIError("Choose a vision model to use the camera.")
                 if self.live is None:
                     self.live=camera.LiveCamera(self.cfg)
                 preview=self.live.frame(cancel)
@@ -266,8 +304,8 @@ class Session:
                 self.send_preview(frame.request,camera.preview(jpeg),cancel)
                 is_preview=True
             elif frame.kind == p.CAPTURE:
-                if self.cfg.get("model")==preferences.GPT or (self.modern and self.cfg.get("model")!=preferences.QWEN):
-                    raise groq.APIError("Choose Qwen to use the camera.")
+                if (self.modern and not providers.profile(self.cfg).vision) or (not self.modern and self.cfg.get("model")==preferences.GPT):
+                    raise groq.APIError("Choose a vision model to use the camera.")
                 self.close_live()
                 jpeg, preview = camera.capture(self.cfg, cancel)
                 if cancel.is_set():
@@ -292,17 +330,25 @@ class Session:
                     _,image=self.store.editable(self.chat,before)
                     payload=payload[4:]
                 prompt=payload.decode("ascii",errors="replace").strip()
-                if image is not None and self.cfg.get("model")==preferences.GPT:
-                    raise groq.APIError("This photo requires Qwen. Switch models first.")
+                if image is not None and ((self.modern and not providers.profile(self.cfg).vision) or (not self.modern and self.cfg.get("model")==preferences.GPT)):
+                    raise groq.APIError("This photo requires a vision model. Switch models first.")
                 if frame.kind == p.IMAGE_CHAT and image is None:
                     raise groq.APIError("No photo is available. Capture one again.")
                 if not prompt and image is None:
                     raise groq.APIError("Type a message first.")
                 if not self.network.ready():
                     raise groq.APIError("AI is offline. Check setup and network.")
-                settings=preferences.read(self.cfg)
-                model=settings["model"]
-                context=self.store.context(self.chat,before) if self.modern else list(self.history)
+                # Pin provider and config to this request; dashboard changes apply next turn.
+                with self.cfg.lock:
+                    settings=preferences.read(self.cfg)
+                    profile=providers.profile(self.cfg)
+                    cfg_values=self.cfg.snapshot()
+                settings["instructions"]=str(cfg_values.get("instructions",""))[:480]
+                model=profile.usage_key
+                if self.modern:
+                    context=(self.store.smart_context(self.chat,before,cfg_values.get("context_chars",4500))
+                             if cfg_values.get("smart_context",True) else self.store.context(self.chat,before))
+                else:context=list(self.history)
                 if self.modern:
                     retry=self.store.usage(model)[3]
                     if retry:
@@ -319,9 +365,9 @@ class Session:
                     pending = ""
                     last_flush = time.monotonic()
                 try:
-                    args=(self.cfg.get("api_key"),model,context,prompt,image,cancel)
                     attempted=True
-                    stream=groq.stream(*args,settings=settings,usage=usage) if self.modern else groq.stream(*args)
+                    if self.modern:stream=providers.stream(profile,context,prompt,image,cancel,settings,usage)
+                    else:stream=groq.stream(profile.key,profile.model,context,prompt,image,cancel)
                     for delta in stream:
                         if cancel.is_set():
                             return
@@ -336,15 +382,16 @@ class Session:
                     raise
                 finally:
                     if self.modern and attempted:
-                        self.store.record(model,usage.get("input",groq.estimated_tokens(context,prompt,image)),
+                        self.store.record(model,usage.get("input",groq.estimated_tokens(context,prompt,image,settings["instructions"])),
                                           usage.get("output",(sum(map(len,parts))+3)//4),usage.get("exact",False))
+                        if usage.get("quota") is not None:self.store.record_quota(model,usage["quota"])
                         self.usage(frame.request,cancel)
                     if pending and not cancel.is_set():
                         flush()
                 if not cancel.is_set():
                     user = ("[Photo] " if image else "") + (prompt or "Describe this photo.")
                     if self.modern:
-                        self.chat=self.store.append(self.chat,prompt,"".join(parts),image,before)
+                        self.chat=self.store.append(self.chat,prompt,"".join(parts),image,before,cfg_values.get("auto_titles",True))
                     self.history += [{"role": "user", "content": user},
                                      {"role": "assistant", "content": "".join(parts)}]
                     # Each image is sent once; only its textual summary stays in history.
@@ -384,7 +431,7 @@ class Session:
             self.emit(p.STATUS, payload=self.network.status())
             self.prefs()
             self.emit(p.UPDATE_CAPS,payload=b"\x01")
-            self.emit(p.FEATURES,payload=b"\x07")
+            self.emit(p.FEATURES,payload=b"\x0f")
             return
         if not self.handshake:
             return
@@ -433,10 +480,10 @@ class Session:
                 self.emit(p.DONE, frame.request)
             elif frame.kind in (p.CHAT, p.CAPTURE, p.IMAGE_CHAT, p.UPDATE_CHECK,
                                 p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,
-                                p.CHAT_DELETE,p.EDIT_CHAT,p.LIVE_FRAME,p.LIVE_STOP,p.CHAT_CURRENT,p.USAGE_GET,p.NEW_CHAT,p.SAVED_PHOTO,p.CHAT_MOVE,p.SYSTEM_GET,p.POWER):
+                                p.CHAT_DELETE,p.EDIT_CHAT,p.LIVE_FRAME,p.LIVE_STOP,p.CHAT_CURRENT,p.USAGE_GET,p.NEW_CHAT,p.SAVED_PHOTO,p.CHAT_MOVE,p.SYSTEM_GET,p.POWER,p.TOOL_LIST,p.TOOL_ACTION,p.ROLLBACK):
                 cancel = threading.Event()
                 self.active = (frame.request, cancel)
-                if frame.kind==p.UPDATE_CHECK:
+                if frame.kind in (p.UPDATE_CHECK,p.ROLLBACK):
                     self.update_acks=queue.Queue(maxsize=8)
                     self.update_request=frame.request
                 self.worker = threading.Thread(target=self.do_job, args=(frame, cancel), daemon=True)

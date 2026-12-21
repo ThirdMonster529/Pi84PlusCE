@@ -11,7 +11,7 @@ on:
         required: true
         default: false
       expected_version:
-        description: 'For publishing, enter the exact version, e.g. 0.3.4'
+        description: 'For publishing, enter the exact version, e.g. 0.4.0'
         type: string
         required: false
         default: ''
@@ -52,7 +52,7 @@ jobs:
           set -euo pipefail
           PYTHONPATH=pi python -m unittest discover -s tests -v
           PYTHONPATH=pi python -m pi84 --self-test
-          for f in pi/install.sh pi/doctor.sh pi/native/install.sh; do bash -n "$f"; done
+          for f in pi/install.sh pi/doctor.sh pi/native/install.sh pi/upgrade-bootstrap.sh; do bash -n "$f"; done
       - name: Prepare unsigned release artifact and notes
         shell: bash
         run: |

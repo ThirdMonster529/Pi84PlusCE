@@ -167,7 +167,10 @@ def recover_pending(current=CURRENT,releases=RELEASES,pending=PENDING,failed=FAI
     if current_version(Path(current).resolve())==new:
         if current_version(old_path)!=old:raise ValueError("Rollback runtime unavailable.")
         activate(old_path,current)
-        atomic_json(failed,{"version":new})
+        existing=read_json(failed,{})
+        try:blocked=max((new,existing.get("version",new)),key=version_number)
+        except (ValueError,TypeError,AttributeError):blocked=new
+        atomic_json(failed,{"version":blocked})
         LOG.warning("Recovered interrupted or unhealthy release %s",new)
     Path(pending).unlink(missing_ok=True)
 

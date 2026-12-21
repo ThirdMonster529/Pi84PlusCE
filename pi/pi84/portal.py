@@ -29,7 +29,7 @@ def page(title, content):
 def render(config, networks, token, error=""):
     options = "".join(f"<option value='{html.escape(ssid, quote=True)}'></option>" for ssid in networks)
     model = html.escape(config.get("model"), quote=True)
-    key_hint = "Leave blank to keep your saved key" if config.get("api_key") else "gsk_..."
+    key_hint = "Leave blank to retain current provider" if config.get("api_key") or config.snapshot().get("provider","groq")!="groq" else "gsk_..."
     msg = f"<p class='error'>{html.escape(error)}</p>" if error else ""
     return page("Pi84 setup", f"""
 <h1>Pi84</h1><p>Connect your calculator to AI.</p>{msg}
@@ -46,7 +46,7 @@ def render(config, networks, token, error=""):
 <input id="key" name="key" type="password" maxlength="300" placeholder="{key_hint}" autocomplete="new-password">
 <label for="model">Model ID</label><input id="model" name="model" list="models" value="{model}" maxlength="120" required>
 <datalist id="models"><option value="openai/gpt-oss-120b"></option><option value="qwen/qwen3.8-27b"></option></datalist>
-<p class="note">Get a key at console.groq.com/keys before joining this setup Wi-Fi. GPT-OSS is text-only. Select Qwen for image support. You can change model in calculator settings later.</p>
+<p class="note">Get a key at console.groq.com/keys before joining this setup Wi-Fi. GPT-OSS is text-only. Select Qwen for image support. Leave the key blank to connect Wi-Fi only or retain the active provider. Configure keys and other providers in the calculator's local HTTPS dashboard.</p>
 <button type="submit">Save &amp; connect</button>
 <small>Your Wi-Fi will disconnect briefly while Pi84 connects. If setup fails, rejoin the Pi84 hotspot and try again. Credentials stay on this device.</small>
 </form>""")
@@ -62,6 +62,8 @@ def validate(fields, config):
     if password and (not safe(password) or not (8 <= len(password.encode("utf-8")) <= 63
                    or len(password) == 64 and all(c in "0123456789abcdefABCDEF" for c in password))):
         raise ValueError("Enter a WPA/WPA2 password of 8–63 bytes, or a 64-digit hexadecimal key.")
+    if not key and (config.snapshot().get("provider","groq")!="groq" or not config.get("api_key")):
+        return dict(ssid=ssid,password=password,key="",model=config.get("model"),hidden=val("hidden")=="1",keep_provider=True)
     key = key or config.get("api_key")
     if not key or len(key) > 300 or not key.startswith("gsk_") or not key.isascii() or any(c.isspace() for c in key):
         raise ValueError("Enter a valid Groq API key beginning with gsk_.")

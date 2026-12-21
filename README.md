@@ -1,6 +1,44 @@
-# Pi84 v0.3.4 — TI-84 Plus CE AI chat
+# Pi84 v0.4.0 — TI-84 Plus CE AI chat
 
-A native calculator chat application and lightweight Raspberry Pi gateway for Groq. Pi84 uses the calculator as its user interface; **the AI inference runs at Groq, not on the Pi or calculator**.
+A native calculator chat application and lightweight Raspberry Pi gateway for Groq, OpenAI and compatible chat servers. Pi84 uses the calculator as its user interface; **inference runs on the selected AI server, not on the Pi or calculator**.
+
+## v0.4.0 — December 20, 2026
+
+Pi84 v0.4.0 expands the calculator into a complete AI companion with a Wi-Fi manager, searchable conversations, favorite prompts, custom instructions, an image gallery, smarter context and provider-reported quota snapshots. A new password-protected local HTTPS dashboard manages chats, model profiles, photos, preferences and connectivity; Groq, OpenAI and compatible chat servers are supported. Improved response formatting and explicit rollback controls round out the release while preserving saved conversations and signed OTA updates.
+
+### Start using the new tools
+
+- **MODE → Wi-Fi manager:** scan for nearby Wi-Fi and signal strength; ALPHA
+  toggles saved profiles; ENTER then confirm switches to a saved connection.
+  Use setup to add a new network password.
+- **MODE → Search conversations / Favorite prompts / Image gallery:** search
+  saved message text, load an editable favorite, add with 2nd, delete with
+  confirmation, or review saved photo previews across conversations.
+- **MODE → AI providers:** select a configured provider profile. Open the
+  dashboard to enter or list model IDs, securely change separate API keys,
+  and enable vision only for a known image-capable model.
+- **MODE → Custom instructions:** edit the persistent system preference.
+  Context and title options also live in the dashboard. Older context is
+  compacted locally into bounded excerpts without extra inference calls.
+- **MODE → Local dashboard:** on ordinary Wi-Fi, explicitly open an expiring
+  local HTTPS service and use its address and temporary password from your
+  phone or PC. Verify the displayed self-signed certificate fingerprint;
+  do not expose to the Internet. Close it with 2nd, or wait for 30 minutes.
+- **MODE → Token / rate usage:** local rolling usage and the last provider
+  quota header snapshot when reported (not guaranteed live account totals).
+- **MODE → Rollback update:** requires the one-time stable-bootstrap upgrade
+  described in [OTA.md](OTA.md). Automatic probation rollback works as before.
+  Hold 2nd when launching PI84 to select the older valid calculator slot.
+
+No paid API is enabled automatically; billing and model capabilities depend on
+each provider. Gemini is not bundled because its developer terms restrict
+under-18 access and apps likely to be accessed by minors. The generic provider
+architecture supports compliant OpenAI Chat Completions-compatible servers and
+local servers. Not every listed model supports chat, reasoning, or vision; custom
+profiles use the provider's default reasoning behavior. Photo uploads occur only
+when explicitly submitted.
+
+See [v0.4.0 guide](docs/V040.md) for detailed setup and security considerations.
 
 ## v0.3.4 — December 20, 2026
 
@@ -31,8 +69,8 @@ Pi84 v0.3.4 adds full-resolution 12MP photo capture with improved autofocus and 
 See [docs/ACTIONS.md](docs/ACTIONS.md) for the new automated build and
 protected signing workflow. Run an unsigned build first. The existing
 offline/manual signing path remains supported. Do not expose the private
-key in Git or chat. On a v0.3.3 device, use MODE → Check for update
-after publishing a **signed** v0.3.4 release, then verify both versions
+key in Git or chat. On a v0.3.4 device, use MODE → Check for update
+after publishing a **signed** v0.4.0 release, then verify both versions
 and `running_confirmed`. See [OTA.md](OTA.md) for recovery instructions.
 
 ## Retained v0.3.1 OTA repair
@@ -90,22 +128,22 @@ No SD-card reflash is required. Back up your calculator with TI Connect CE, and 
 2. Copy the Pi folder to a **new** directory on your Pi (replace username/hostname if different):
 
    ```powershell
-   scp -r pi pi@pi.local:~/pi84-v032
+   scp -r pi pi@pi.local:~/pi84-v040
    ssh pi@pi.local
    ```
 
 3. Run over SSH:
 
    ```bash
-   cd ~/pi84-v032
+   cd ~/pi84-v040
    sudo bash install.sh --upgrade
    sudo systemctl start pi84
    cat /opt/pi84-current/VERSION
    ```
 
-   Expected version: 0.3.4. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
+   Expected version: 0.4.0. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
 
-4. For a local v0.3.4 OTA test, keep the v0.3.3 calculator app installed. Open it with the Pi connected and watch the SSH log. Select MODE → Check calculator update if needed. Confirm v0.3.4 in the top bar and `running_confirmed` in the Pi journal. Only use manual calculator transfer if the tested OTA path fails and you need recovery. Back up first.
+4. For a local v0.4.0 OTA test, keep the v0.3.4 calculator app installed. Open it with the Pi connected and watch the SSH log. Select MODE → Check calculator update if needed. Confirm v0.4.0 in the top bar and `running_confirmed` in the Pi journal. Only use manual calculator transfer if the tested OTA path fails and you need recovery. Back up first.
 
 ## Fresh installation
 
@@ -121,7 +159,7 @@ Use TI Connect CE to send the launcher, A slot and CLIBS as needed. Launch PI84 
 
 ## Wi-Fi and API setup
 
-When it cannot connect to a saved network within about 30 seconds or needs a valid API key, the Pi can start its setup AP; use MODE → Start Wi-Fi / API setup to start manually. On a fresh install:
+When it cannot connect to a saved network within about 30 seconds, the Pi starts its setup AP; use MODE → Start Wi-Fi / API setup to start manually. On a fresh install:
 
 | Setting | Value |
 |---|---|
@@ -186,7 +224,7 @@ Conversation titles, custom ordering, completed exchanges and photos are stored 
 New optional **native USB installation** supports the normal calculator home screen (not running Pi84). It uses TiLP libraries, writes only the Pi84 program/metadata and missing shared libraries, checks the model and verifies each transfer by readback. It never installs TI OS, executes a program, or deletes other files. First back up with TI Connect CE. Native writes are **off by default** because physical USB has not been verified.
 
 ```bash
-cd ~/pi84-v032
+cd ~/pi84-v040
 sudo bash native/install.sh
 sudo systemctl stop pi84
 cd /opt/pi84-current

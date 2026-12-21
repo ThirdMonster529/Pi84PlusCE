@@ -3,6 +3,8 @@ import base64
 import json
 import unicodedata
 import math
+import time
+from email.utils import parsedate_to_datetime
 from .preferences import GPT, QWEN, DEFAULT
 import requests
 
@@ -21,15 +23,31 @@ class APIError(Exception):
 
 
 def retry_seconds(headers):
+    value=headers.get("retry-after") or headers.get("Retry-After")
+    if not value:return 0
     try:
-        return min(86400, max(1, math.ceil(float(headers.get("retry-after", 0))))) if headers.get("retry-after") else 0
-    except (TypeError, ValueError, OverflowError):
-        return 0
+        try:seconds=float(value)
+        except (TypeError,ValueError):seconds=parsedate_to_datetime(value).timestamp()-time.time()
+        return min(86400,max(1,math.ceil(seconds)))
+    except (TypeError,ValueError,OverflowError,AttributeError):return 0
 
 
-def estimated_tokens(history, prompt, image):
+def quota_headers(headers):
+    """Last-provider snapshot; windows differ by provider, absent values stay unknown."""
+    names=("x-ratelimit-remaining-requests","x-ratelimit-limit-requests",
+           "x-ratelimit-remaining-tokens","x-ratelimit-limit-tokens")
+    fields={str(k).lower():v for k,v in headers.items()}
+    result=[]
+    for name in names:
+        try:
+            n=int(fields.get(name))
+            result.append(n if 0<=n<0xffffffff else None)
+        except (ValueError,TypeError):result.append(None)
+    return result if any(x is not None for x in result) else None
+
+def estimated_tokens(history, prompt, image, instructions=""):
     # Approximate English text; reserve image token cost for Qwen.
-    text = SYSTEM + prompt + "".join(x["content"] for x in history)
+    text = SYSTEM + instructions + prompt + "".join(x["content"] for x in history)
     return (len(text)+3)//4 + 2048*bool(image) + 24
 
 
@@ -51,7 +69,7 @@ def verify(key, model, timeout=7):
         return "key"
     try:
         with requests.get(BASE + "/models", headers={"Authorization": "Bearer " + key},
-                          timeout=timeout) as res:
+                          timeout=timeout,allow_redirects=False) as res:
             if res.status_code in (401, 403):
                 return "key"
             if res.status_code != 200:
@@ -73,10 +91,10 @@ def _error(code):
     }.get(code, f"Groq returned HTTP {code}. Try again later.")
 
 
-def stream(key, model, history, prompt, image, cancel, settings=None, usage=None):
+def stream(key, model, history, prompt, image, cancel, settings=None, usage=None, *, base=BASE, label="Groq", compatible=False):
     """Yield ASCII deltas. Never include secrets or provider error bodies."""
     settings = settings or DEFAULT
-    if model == GPT and image is not None:
+    if not compatible and model == GPT and image is not None:
         raise APIError("GPT-OSS is text only. Choose Qwen to use photos.")
     user = prompt or "Describe this image and answer any visible question."
     if image is not None:
@@ -86,10 +104,13 @@ def stream(key, model, history, prompt, image, cancel, settings=None, usage=None
     length = {"concise":"Keep the final answer brief, ideally a few sentences.",
               "balanced":"Give a balanced answer with key details.",
               "detailed":"Give a thorough answer, using short paragraphs and clear steps."}[settings["response_length"]]
-    body = {"model": model, "messages": [{"role": "system", "content": SYSTEM + " " + length}]
+    body = {"model": model, "messages": [{"role": "system", "content": SYSTEM + " " + length + ("\nUser preferences: " + settings["instructions"] if settings.get("instructions") else "")}]
             + history + [{"role": "user", "content": user}],
             "stream": True, "max_completion_tokens": settings["max_completion_tokens"]}
-    if model in (GPT,QWEN):
+    if compatible:
+        if label=="OpenAI":body["stream_options"]={"include_usage":True}
+        else:body["max_tokens"]=body.pop("max_completion_tokens")
+    if not compatible and model in (GPT,QWEN):
         body["reasoning_effort"] = settings["reasoning_effort"]
         if model == GPT:
             body["include_reasoning"] = False
@@ -99,12 +120,15 @@ def stream(key, model, history, prompt, image, cancel, settings=None, usage=None
     sent = 0
     completed = False
     try:
-        with requests.post(BASE + "/chat/completions",
-                           headers={"Authorization": "Bearer " + key},
-                           json=body, stream=True, timeout=(8, 35)) as res:
+        with requests.post(base + "/chat/completions",
+                           headers={"Authorization": "Bearer " + key} if key else {},
+                           json=body, stream=True, timeout=(8, 35), allow_redirects=False) as res:
+            if usage is not None:
+                quota=quota_headers(getattr(res,"headers",{}))
+                if quota is not None:usage["quota"]=quota
             if not res.ok:
-                retry = retry_seconds(getattr(res, "headers", {})) if res.status_code == 429 else 0
-                raise APIError(_error(res.status_code) + (f" Retry in {retry}s." if retry else ""), retry)
+                retry = (retry_seconds(getattr(res, "headers", {})) or 15) if res.status_code == 429 else 0
+                raise APIError(_error(res.status_code).replace("Groq",label) + (f" Retry in {retry}s." if retry else ""), retry)
             for line in res.iter_lines(chunk_size=128):
                 if cancel.is_set():
                     return
@@ -117,7 +141,7 @@ def stream(key, model, history, prompt, image, cancel, settings=None, usage=None
                 try:
                     data = json.loads(event)
                     if data.get("error"):
-                        raise APIError("Groq returned an error during the response.")
+                        raise APIError(label+" returned an error during the response.")
                     reported = data.get("usage") or (data.get("x_groq") or {}).get("usage")
                     if usage is not None and isinstance(reported, dict):
                         inp, out = reported.get("prompt_tokens"), reported.get("completion_tokens")
@@ -129,7 +153,7 @@ def stream(key, model, history, prompt, image, cancel, settings=None, usage=None
                     delta = choices[0].get("delta", {})
                     text = ascii_text(delta.get("content") or "")
                 except (ValueError, TypeError, AttributeError):
-                    raise APIError("Invalid response from Groq.") from None
+                    raise APIError("Invalid response from "+label+".") from None
                 if choices[0].get("finish_reason") == "length" and sent:
                     yield "\n[Token limit reached]"
                 if not text:
@@ -143,8 +167,8 @@ def stream(key, model, history, prompt, image, cancel, settings=None, usage=None
                 sent += len(text)
                 yield text
             if not completed and not cancel.is_set():
-                raise APIError("Groq connection ended early.")
+                raise APIError(label+" connection ended early.")
             if not sent and not cancel.is_set():
                 raise APIError("The model returned no visible answer. Try again.")
     except requests.RequestException:
-        raise APIError("Groq connection failed or timed out.") from None
+        raise APIError(label+" connection failed or timed out.") from None

@@ -16,7 +16,7 @@ static const topic_t topics[]={
     {"Edit and resend",
      "In a saved chat, press 2nd to select messages. UP / DOWN choose one of your saved prompts. ENTER opens its editor. Resend creates a new conversation branch, leaving the original unchanged. RIGHT on a selected photo message opens a local photo preview. CLEAR exits selection."},
     {"Camera",
-     "Choose Qwen in AI settings. Highlight the camera and press ENTER to open its live preview. LEFT / RIGHT switch view size. ENTER takes a photo at the configured still resolution (12 MP by default). Focus runs just before capture. The preview is low resolution; the full prepared JPEG is sent to Groq. In the still preview, select Retake, Accept, or Cancel. Accept opens the prompt editor; send with ENTER. CLEAR closes the camera. GPT-OSS is text only."},
+     "Choose a vision-capable model in AI settings or AI providers. Highlight the camera and press ENTER to open its live preview. LEFT / RIGHT switch view size. ENTER takes a photo at the configured still resolution (12 MP by default). Focus runs just before capture. The preview is low resolution; the full prepared JPEG is sent to the selected provider. In the still preview, select Retake, Accept, or Cancel. Accept opens the prompt editor; send with ENTER. CLEAR closes the camera. GPT-OSS is text only."},
     {"Themes",
      "MODE > Themes. LEFT / RIGHT previews six color themes. 2nd previews the default. ENTER saves the theme to the calculator so it persists across launches and slot updates. CLEAR leaves the page and restores the last confirmed theme."},
     {"Display settings",
@@ -30,11 +30,16 @@ static const topic_t topics[]={
     {"Response length and tokens",
      "Choose Concise, Balanced or Detailed for answer style. Token limit is separate: 512 to 4096 generated tokens, default 1024. One token is roughly four English characters. Reasoning shares the generated-token cap; input, history and photos count separately. High limits may consume the free quota quickly."},
     {"Rate limits and usage",
-     "MODE > Token / rate usage shows recent requests and tokens for the selected model. ENTER refreshes it. Estimates are not an account-wide usage meter. If the API says rate limited, wait for the cooldown, lower effort or the token cap, and try again. Actual limits depend on your Groq account."},
+     "MODE > Token / rate usage shows recent requests and tokens for the selected model. ENTER refreshes it. Estimates are not an account-wide usage meter. If the API says rate limited, wait for the cooldown, lower effort or the token cap, and try again. Actual limits depend on the provider and account."},
     {"Software updates",
      "The top bar shows the running calculator version. MODE > Check for update checks the Pi's installed version; if current, it can check a configured signed GitHub release. Leave USB connected while receiving and installing. The Pi verifies a new backend before sending the calculator program."},
+    {"Wi-Fi manager","MODE > Wi-Fi manager scans nearby networks with signal strength. ALPHA switches to saved networks; ENTER selects a saved profile, then confirm. 2nd rescans nearby Wi-Fi. For a new password, use Start Wi-Fi / API setup."},
+    {"Search and favorites","MODE > Search conversations. Type words from a title or message; ENTER opens matches. MODE > Favorite prompts. ENTER loads a favorite into the message editor; 2nd adds a prompt. DEL requires confirmation to delete. During message editing, MODE > Save draft as favorite saves the current text without sending."},
+    {"Providers and context","MODE > AI providers switches between configured profiles. Configure API endpoints, keys and model IDs on the dashboard. Custom instructions apply to future messages. Smart context uses local excerpts of earlier messages, saving tokens without extra AI calls. The complete conversation stays saved."},
+    {"Dashboard and gallery","MODE > Local dashboard shows an expiring HTTPS address and password. Open it on a device on the same Wi-Fi; verify the self-signed certificate fingerprint. Manage profiles, chats and settings. 2nd closes the dashboard. MODE > Image gallery opens saved photos across conversations."},
+    {"Rollback","MODE > Rollback update restores the retained previous Pi runtime only with the updated v0.4.0 stable bootstrap installed via SSH. Confirm the action. After restart, exit and hold 2nd while launching PI84 to select the older valid calculator slot. A newer signed release can update again."},
     {"Recovery and privacy",
-     "If an update fails, do not erase the old slot. Reopen PI84 or the previous known-good P84A/P84B in Cesium. Hold 2nd while launching PI84 to choose the other verified slot. Connection information helps diagnose USB or Wi-Fi issues. Chats and photos live on the Pi; submitted content is sent to Groq."}
+     "If an update fails, do not erase the old slot. Reopen PI84 or the previous known-good P84A/P84B in Cesium. Hold 2nd while launching PI84 to choose the other verified slot. Connection information helps diagnose USB or Wi-Fi issues. Chats and photos live on the Pi; submitted content is sent to the selected provider."}
 };
 uint8_t guide_count(void){return (uint8_t)(sizeof topics/sizeof topics[0]);}
 const char *guide_title(uint8_t i){return topics[i<guide_count()?i:0].title;}

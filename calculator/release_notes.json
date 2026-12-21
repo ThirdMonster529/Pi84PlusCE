@@ -1,13 +1,14 @@
 {
-  "version": "0.3.4",
-  "previous": "0.3.3",
+  "version": "0.4.0",
+  "previous": "0.3.4",
   "date": "2026-12-20",
   "changes": [
-    "Full 12 MP (4608 x 2592) photo capture for IMX708, explicit capture-time autofocus and full focus range, 95% initial JPEG quality and two-second preparation. Compression preserves photo dimensions when possible; the low-resolution viewfinder is unchanged.",
-    "Pi system information shows the running Pi and calculator versions, temperature, memory use, CPU usage and uptime.",
-    "Display settings add normal or large chat text and compact, normal or spacious bubble spacing, with previews and saved local preferences.",
-    "Pi power menu adds confirmed, orderly restart and shutdown requests. Power actions are refused during update probation.",
-    "Configuration default migrations update unmodified old defaults without replacing custom settings, API credentials or saved conversations.",
-    "Updated User guide and Latest update pages. Existing signed OTA format is unchanged."
+    "Wi-Fi manager shows nearby networks, signal strength and saved profiles. Confirm before switching to a saved network. Use setup for new network credentials.",
+    "AI provider profiles support Groq, OpenAI and OpenAI-compatible endpoints; configure models and separate keys in the local dashboard. Vision-capable models can use the camera.",
+    "Local rolling token and request counters, rate-limit cooldown and smart context budget. Older turns are summarized as local excerpts without extra API calls.",
+    "Improved automatic local chat titles, search titles and message bodies, favorite prompts, custom instructions and saved photo gallery.",
+    "Opt-in local HTTPS dashboard with a temporary password shown on the calculator. Browse and rename conversations, view photos, manage favorites, providers, preferences, Wi-Fi and diagnostics.",
+    "Rollback control for retained previous Pi runtime after installing the v0.4.0 stable bootstrap; hold 2nd on launcher to select previous calculator slot. Existing startup probation remains automatic.",
+    "Response headings and code markers have improved chat rendering. All settings, chat history and existing OTA trust are preserved. Updated User guide and Latest update."
   ]
 }
