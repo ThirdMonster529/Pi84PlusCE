@@ -12,7 +12,7 @@ import serial
 from serial.tools import list_ports
 
 from . import protocol as p
-from . import camera, groq, update_assets, preferences, calc_ota, remote_update
+from . import camera, groq, update_assets, preferences, calc_ota, remote_update, system_info
 from . import __version__
 from .history import History, LIST_SIZE
 
@@ -237,6 +237,15 @@ class Session:
         try:
             if frame.kind in (p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,p.CHAT_DELETE,p.CHAT_CURRENT,p.USAGE_GET,p.CHAT_MOVE) or (frame.kind==p.NEW_CHAT and self.modern):
                 self.management(frame,cancel)
+            elif frame.kind == p.SYSTEM_GET:
+                if frame.payload:
+                    raise ValueError("Invalid system information request.")
+                data = system_info.snapshot(cancel)
+                if data is not None:
+                    self.emit(p.SYSTEM_STATE,frame.request,data,cancel)
+            elif frame.kind == p.POWER:
+                self.close_live()
+                system_info.schedule_power(frame.payload, self.cfg.path.parent, cancel)
             elif frame.kind == p.LIVE_STOP:
                 self.close_live()
                 self.image=None
@@ -350,7 +359,7 @@ class Session:
             else:
                 LOG.exception("Job error")
                 error="Internal Pi error. Check the service log."
-        except (groq.APIError, camera.CameraError) as exc:
+        except (groq.APIError, camera.CameraError, system_info.PowerError) as exc:
             error = str(exc)
         except Exception:
             LOG.exception("Unexpected job failure")
@@ -375,7 +384,7 @@ class Session:
             self.emit(p.STATUS, payload=self.network.status())
             self.prefs()
             self.emit(p.UPDATE_CAPS,payload=b"\x01")
-            self.emit(p.FEATURES,payload=b"\x01")
+            self.emit(p.FEATURES,payload=b"\x07")
             return
         if not self.handshake:
             return
@@ -406,6 +415,9 @@ class Session:
                 else:
                     self.emit(p.ERROR,frame.request,"Pi update restarting. Please wait.")
                 return
+            if system_info.power_pending():
+                self.emit(p.ERROR, frame.request, "Pi power action already scheduled.")
+                return
             if self.active:
                 self.emit(p.ERROR, frame.request, "Previous request is still finishing. Try again.")
                 return
@@ -421,7 +433,7 @@ class Session:
                 self.emit(p.DONE, frame.request)
             elif frame.kind in (p.CHAT, p.CAPTURE, p.IMAGE_CHAT, p.UPDATE_CHECK,
                                 p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,
-                                p.CHAT_DELETE,p.EDIT_CHAT,p.LIVE_FRAME,p.LIVE_STOP,p.CHAT_CURRENT,p.USAGE_GET,p.NEW_CHAT,p.SAVED_PHOTO,p.CHAT_MOVE):
+                                p.CHAT_DELETE,p.EDIT_CHAT,p.LIVE_FRAME,p.LIVE_STOP,p.CHAT_CURRENT,p.USAGE_GET,p.NEW_CHAT,p.SAVED_PHOTO,p.CHAT_MOVE,p.SYSTEM_GET,p.POWER):
                 cancel = threading.Event()
                 self.active = (frame.request, cancel)
                 if frame.kind==p.UPDATE_CHECK:

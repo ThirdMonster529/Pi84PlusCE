@@ -1,5 +1,14 @@
 # Pi84 release history
 
+## v0.3.4 — 2026-12-20
+
+- 12 MP default still capture, explicit autofocus, two-second preparation and compression before downscaling.
+- Pi system information: temperature, CPU, RAM, uptime and both running versions.
+- Normal/large chat font and three bubble-spacing modes; persistent display preferences.
+- Confirmed Linux restart and shutdown; blocked during OTA probation.
+- Configuration default migration preserves custom values.
+- Automated unsigned builds and approval-gated GitHub release workflow; refreshed User guide and Latest update.
+
 ## v0.3.3 — 2026-12-20
 
 - Menu reordering, scrollbar, persistent MODE shortcut, and confirmation before setup.

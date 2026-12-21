@@ -1,0 +1,11 @@
+calculator/bin/
+calculator/obj/
+__pycache__/
+*.pyc
+.venv/
+calculator/launcher/bin/
+calculator/launcher/obj/
+publish/
+*.pem
+
+/ci-release/

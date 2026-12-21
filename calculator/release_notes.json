@@ -1,13 +1,13 @@
 {
-  "version": "0.3.3",
-  "previous": "0.3.2",
+  "version": "0.3.4",
+  "previous": "0.3.3",
   "date": "2026-12-20",
   "changes": [
-    "Reordered Settings: Exit first, New conversation below Saved conversations, User guide and Check for update above token options, and Wi-Fi / API setup last.",
-    "Added a visible Settings scrollbar, a wider chat scrollbar with older/newer page indicators, and a persistent MODE: Menu shortcut in the chat header.",
-    "Added a cancel-first confirmation before starting Wi-Fi / API setup.",
-    "Added six live-preview Themes with different backgrounds and text colors. ENTER saves the theme on the calculator; CLEAR restores the last saved theme.",
-    "ALPHA renames saved conversations in the text editor. 2nd lifts a selected conversation with brighter colors, a shadow and arrow indicators. UP/DOWN moves it across pages; 2nd saves and CLEAR cancels. Existing conversations retain their order on migration and new ones appear at the top.",
-    "Updated the User guide and Latest update screens. The signed Pi-to-calculator OTA protocol is unchanged."
+    "Full 12 MP (4608 x 2592) photo capture for IMX708, explicit capture-time autofocus and full focus range, 95% initial JPEG quality and two-second preparation. Compression preserves photo dimensions when possible; the low-resolution viewfinder is unchanged.",
+    "Pi system information shows the running Pi and calculator versions, temperature, memory use, CPU usage and uptime.",
+    "Display settings add normal or large chat text and compact, normal or spacious bubble spacing, with previews and saved local preferences.",
+    "Pi power menu adds confirmed, orderly restart and shutdown requests. Power actions are refused during update probation.",
+    "Configuration default migrations update unmodified old defaults without replacing custom settings, API credentials or saved conversations.",
+    "Updated User guide and Latest update pages. Existing signed OTA format is unchanged."
   ]
 }

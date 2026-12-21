@@ -13,4 +13,9 @@ typedef struct {uint16_t offset, length;} scrollbar_t;
 scrollbar_t scrollbar_geometry(uint16_t track,uint32_t total,uint32_t visible,uint32_t position);
 uint8_t theme_load(void);
 bool theme_save(uint8_t index);
+typedef struct {uint8_t scale,spacing;} display_t;
+display_t display_load(void);
+bool display_save(display_t value);
+uint8_t display_gap(display_t value);
+uint8_t display_line_height(display_t value);
 #endif

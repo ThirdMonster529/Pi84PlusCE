@@ -69,7 +69,7 @@ class OrderingTests(unittest.TestCase):
 
     def test_move_and_rename_real_serial_frames(self):
         with tempfile.TemporaryDirectory() as d,PTY(d) as link:
-            self.assertEqual(link.receive(p.FEATURES,0).payload,b"\x01")
+            self.assertTrue(link.receive(p.FEATURES,0).payload[0]&1)
             link.send(p.CHAT_CURRENT,1);link.receive(p.DONE,1)
             h=link.session.store
             for i in range(12):h.new()

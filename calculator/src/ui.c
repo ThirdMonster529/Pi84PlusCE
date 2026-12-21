@@ -55,3 +55,39 @@ bool theme_save(uint8_t index){
     ti_Close(f);
     return ok&&read_theme(&old)&&old==index;
 }
+
+// Independent AppVar so existing theme data survives this upgrade unchanged.
+static bool read_display(display_t *out){
+    uint8_t b[7];uint8_t f=ti_Open("P84DISP","r");
+    if(!f)return false;
+    bool valid=ti_GetSize(f)==sizeof b&&ti_Read(b,1,sizeof b,f)==sizeof b;
+    ti_Close(f);
+    if(!valid||memcmp(b,"P84D",4)||b[4]<1||b[4]>2||b[5]>2||
+        (uint8_t)(b[4]^b[5]^0xA5)!=b[6])return false;
+    *out=(display_t){b[4],b[5]};return true;
+}
+display_t display_load(void){
+    display_t out={1,1};read_display(&out);return out;
+}
+bool display_save(display_t value){
+    if(value.scale<1||value.scale>2||value.spacing>2)return false;
+    display_t old;
+    if(read_display(&old)&&old.scale==value.scale&&old.spacing==value.spacing){
+        uint8_t f=ti_Open("P84DISP","r");
+        if(f){bool saved=ti_IsArchived(f)!=0;ti_Close(f);if(saved)return true;}
+    }
+    uint8_t b[7]={'P','8','4','D',value.scale,value.spacing,(uint8_t)(value.scale^value.spacing^0xA5)};
+    uint8_t f=ti_Open("P84DISP","w");
+    if(!f)return false;
+    bool ok=ti_Write(b,1,sizeof b,f)==sizeof b;
+    if(ok)ok=ti_SetArchiveStatus(true,f);
+    ti_Close(f);
+    return ok&&read_display(&old)&&old.scale==value.scale&&old.spacing==value.spacing;
+}
+uint8_t display_gap(display_t value){
+    const uint8_t gaps[]={3,7,13};
+    return gaps[value.spacing<3?value.spacing:1];
+}
+uint8_t display_line_height(display_t value){
+    return value.scale==2?20:12;
+}
