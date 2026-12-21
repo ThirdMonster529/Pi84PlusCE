@@ -228,3 +228,23 @@ then the helper uses the existing flags 1/3 transfer and restart
 acknowledgement. On real reconnect the running chat app, never the helper,
 reports its executing version. The signed runtime layout and slot marker
 format remain unchanged.
+
+
+## v0.4.4 consent-aware update probes
+
+FEATURES adds bit 5 (0x20). A new calculator sends UPDATE_CHECK flags 13
+(receiver paced + probe + consent capable) only when both dedicated updater
+and consent capabilities are advertised. A newer local payload produces
+UPDATE_NONE with ASCII OFFER followed by its 4-byte little-endian version.
+WAIT and empty results are unchanged; no payload data accompanies a probe.
+The calculator validates the offer, displays a modal with Dismiss selected,
+and only an explicit Update action opens the existing helper. An archived
+P84DEFR record remembers the highest dismissed or attempted version across
+slots. The manual menu action ignores this record.
+
+A v0.4.4 Pi returns empty (or WAIT during probation) for old flags 5/7,
+rather than UPDATER, because v0.4.2/0.4.3 apps would auto-launch. A matching
+running report from a pre-v0.4.2 modern chat app also suppresses an automatic
+flags-1 request. Explicit flags 3 and dedicated-helper flags 1 without a
+matching legacy chat report retain the existing wire transfer. Old backends
+are safe to contact manually; new clients do not send flags 13 to them.

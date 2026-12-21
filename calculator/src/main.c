@@ -5,6 +5,7 @@
 #include <fileioc.h>
 #include "slots.h"
 #include "handoff.h"
+#include "update_prompt.h"
 #include "version.h"
 #include <usbdrvce.h>
 #include <stdint.h>
@@ -132,7 +133,9 @@ static usb_device_t pending_device;
 static uint8_t serial_buffer[4096], tx_buf[P_FRAME];
 static uint16_t tx_len, tx_pos;
 static parser_t parser;
-static bool update_checked=false,launch_updater=false,dedicated_capable=false;
+static bool update_checked=false,launch_updater=false,prompt_capable=false;
+static bool offer_select,offer_key_ready,update_probe;
+static uint32_t offered_version,deferred_version;
 static bool update_capable, update_flow, update_manual, update_wait_restart;
 static bool update_auto_blocked, report_confirmed, update_signal_pending;
 static uint8_t update_signal[113], update_signal_len;
@@ -771,6 +774,26 @@ static void draw_live(void) {
     text_at("CLEAR: close camera",100,200,COLOR_MUTED);
     if(live_shutter)text_at("Capturing...",122,211,COLOR_FOCUS);
 }
+static void draw_update_offer(void){
+    char line[48];
+    rounded(23,58,280,132,COLOR_SHADOW);
+    rounded(20,54,280,132,COLOR_BAR);
+    outline(20,54,280,132,COLOR_FOCUS);
+    const char *title="New update available";
+    text_at(title,160-(int)gfx_GetStringWidth(title)/2,65,COLOR_WHITE);
+    snprintf(line,sizeof line,"v%s  ->  v%u.%u.%u",PI84_VERSION_STR,
+             (unsigned)(offered_version>>16),(unsigned)((offered_version>>8)&255),
+             (unsigned)(offered_version&255));
+    text_at(line,160-(int)gfx_GetStringWidth(line)/2,82,COLOR_FOCUS);
+    wrap_at("Install now or keep using this version. You can update later from MODE.",32,99,256,COLOR_MUTED,3);
+    rounded(32,139,120,24,offer_select?COLOR_AI:COLOR_FOCUS);
+    rounded(168,139,120,24,offer_select?COLOR_FOCUS:COLOR_AI);
+    outline(offer_select?168:32,139,120,24,COLOR_WHITE);
+    text_at("Dismiss",92-(int)gfx_GetStringWidth("Dismiss")/2,147,offer_select?COLOR_WHITE:COLOR_BG);
+    text_at("Update",228-(int)gfx_GetStringWidth("Update")/2,147,offer_select?COLOR_BG:COLOR_WHITE);
+    const char *hint="LEFT / RIGHT   ENTER select";
+    text_at(hint,160-(int)gfx_GetStringWidth(hint)/2,173,COLOR_MUTED);
+}
 static void draw_update(void) {
     header("Pi84 software update");
     char line[64];
@@ -832,7 +855,7 @@ static void draw_tools(void){
 static void draw(void) {
     gfx_FillScreen(COLOR_BG);
     switch(screen) {
-        case SCREEN_CHAT:draw_chat();break;
+        case SCREEN_CHAT:draw_chat();if(offered_version)draw_update_offer();break;
         case SCREEN_EDIT:draw_edit();break;
         case SCREEN_PREVIEW:draw_preview();break;
         case SCREEN_MENU:draw_menu();break;
@@ -952,18 +975,18 @@ static void check_update(bool manual) {
     if(manual){open_updater(true);return;}
     // Only a negotiated metadata probe may run in the large chat program.
     // Program data is handled by P84UPD after this program has exited.
-    if(!dedicated_capable||!update_capable)return;
-    uint8_t b[6]={PI84_SLOT,(uint8_t)PI84_VERSION,(uint8_t)(PI84_VERSION>>8),(uint8_t)(PI84_VERSION>>16),(uint8_t)(PI84_VERSION>>24),5};
+    if(!prompt_capable||!update_capable)return;
+    uint8_t b[6]={PI84_SLOT,(uint8_t)PI84_VERSION,(uint8_t)(PI84_VERSION>>8),(uint8_t)(PI84_VERSION>>16),(uint8_t)(PI84_VERSION>>24),13};
     if(!begin(P_UPDATE_CHECK,b,6,JOB_UPDATE))return;
-    update_flow=true;update_manual=false;update_signal_pending=false;
+    update_flow=true;update_manual=false;update_probe=true;update_signal_pending=false;
     update_checked=true;last_update_check=clock();
 }
 static void job_failure(const char *why) {
     if(job==JOB_TOOL)tool_pending=0;
     if(job==JOB_CAPTURE)gallery_preview=false;
     if(job==JOB_UPDATE){
-        signal_update(3,0,why);
-        update_auto_blocked=true;update_wait_restart=false;screen=SCREEN_UPDATE;
+        if(!update_probe){signal_update(3,0,why);update_auto_blocked=true;screen=SCREEN_UPDATE;}
+        update_wait_restart=false;update_probe=false;
     }
     if(job==JOB_CHAT) {
         if(count && !messages[count-1].user && messages[count-1].len)
@@ -992,7 +1015,8 @@ static void disconnected(void) {
     if(job!=JOB_NONE) job_failure(job==JOB_UPDATE?"USB disconnected before update completed.":"USB disconnected");
     if(moving)cancel_move();
     move_capable=system_capable=power_capable=system_loaded=tools_capable=custom_vision=false;
-    update_capable=dedicated_capable=report_confirmed=update_signal_pending=false;
+    update_capable=prompt_capable=report_confirmed=update_signal_pending=false;
+    offered_version=0;
     if(update_wait_restart){screen=SCREEN_UPDATE;note("Pi restarting; waiting for connection...");}
     if(screen==SCREEN_PREVIEW||screen==SCREEN_LIVE) screen=SCREEN_CHAT;
     dirty=true;
@@ -1037,7 +1061,7 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
     if(kind==P_UPDATE_CAPS&&id==0&&n==1&&data[0]==1){update_capable=true;return;}
     if(kind==P_FEATURES&&id==0&&n==1){
         bool move=(data[0]&1)!=0,sys=(data[0]&2)!=0,power=(data[0]&4)!=0;
-        bool tool=(data[0]&8)!=0;dedicated_capable=(data[0]&16)!=0;
+        bool tool=(data[0]&8)!=0;prompt_capable=(data[0]&0x30)==0x30;
         if(move_capable!=move||system_capable!=sys||power_capable!=power||tools_capable!=tool){
             move_capable=move;system_capable=sys;power_capable=power;tools_capable=tool;dirty=true;
         }
@@ -1098,11 +1122,21 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
     }
     if(job==JOB_UPDATE) {
         if(kind==P_UPDATE_PROGRESS) {
-            copy_ascii(notice,sizeof notice,data,n);screen=SCREEN_UPDATE;dirty=true;return;
+            if(!update_probe){copy_ascii(notice,sizeof notice,data,n);screen=SCREEN_UPDATE;dirty=true;}return;
         }
         if(kind==P_UPDATE_NONE) {
-            if(n==7&&!memcmp(data,"UPDATER",7)){
-                job=JOB_NONE;active_id=0;open_updater(false);return;
+            if(update_probe){
+                // A probe is never authorization to install. Only a valid,
+                // newer offer can show the prompt; no packet launches P84UPD.
+                update_probe=false;job=JOB_NONE;active_id=0;dirty=true;
+                if(n==4&&!memcmp(data,"WAIT",4)){update_checked=false;return;}
+                uint32_t v=update_offer_version(data,n);
+                if(update_offer_wanted(PI84_VERSION,v,deferred_version)){
+                    if(screen==SCREEN_CHAT&&!photo_attached){
+                        offered_version=v;offer_select=false;offer_key_ready=false;
+                    }else update_checked=false;
+                }
+                return;
             }
             if(n==7&&!memcmp(data,"RESTART",7)&&update_flow){
                 signal_update(4,0,NULL);update_wait_restart=true;update_auto_blocked=false;
@@ -1241,7 +1275,7 @@ static void service_usb(void) {
     if(pi_seen && job!=JOB_UPDATE && elapsed(last_status,9000)) {
         pi_seen=ai_ready=false;photo_attached=false;update_checked=false;modern=page_ready=false;
         if(screen==SCREEN_PREVIEW||screen==SCREEN_LIVE) screen=SCREEN_CHAT;
-        strcpy(status,"NO PI");update_capable=dedicated_capable=report_confirmed=false;move_capable=system_capable=power_capable=system_loaded=tools_capable=custom_vision=false;
+        offered_version=0;strcpy(status,"NO PI");update_capable=prompt_capable=report_confirmed=false;move_capable=system_capable=power_capable=system_loaded=tools_capable=custom_vision=false;
         if(moving)cancel_move();
         if(job!=JOB_NONE) job_failure("Pi stopped responding");
         dirty=true;
@@ -1254,8 +1288,10 @@ static void service_usb(void) {
         uint8_t b[11]={PI84_SLOT};put32(b+1,PI84_VERSION);b[5]=receipt_state;b[6]=receipt_slot;put32(b+7,receipt_version);
         if(queue_packet(P_UPDATE_REPORT,0,b,sizeof b))last_report=clock();
     }
-    if(pi_seen&&dedicated_capable&&update_capable&&!update_auto_blocked&&!update_checked&&job==JOB_NONE&&(screen==SCREEN_CHAT||update_wait_restart)&&!photo_attached&&tx_pos==tx_len&&(!last_update_check||elapsed(last_update_check,15000))) check_update(false);
-    if(modern&&pi_seen&&job==JOB_NONE&&tx_pos==tx_len) {
+    if(pi_seen&&prompt_capable&&update_capable&&!update_auto_blocked&&!offered_version&&
+       (!update_checked||elapsed(last_update_check,120000))&&job==JOB_NONE&&screen==SCREEN_CHAT&&
+       !photo_attached&&!selecting&&tx_pos==tx_len&&(!last_update_check||elapsed(last_update_check,15000)))check_update(false);
+    if(modern&&pi_seen&&job==JOB_NONE&&tx_pos==tx_len&&!offered_version) {
         if(screen==SCREEN_SYSTEM&&system_capable&&elapsed(last_system,3000))request_system();
         else if(screen==SCREEN_LIVE) {
             if(live_exit) {if(begin(P_LIVE_STOP,NULL,0,JOB_OTHER)){screen=SCREEN_CHAT;live_exit=live_shutter=false;}}
@@ -1350,6 +1386,25 @@ static void drop_photo(void) {
 }
 static void press(kb_lkey_t key) {
     dirty=true;
+    if(screen==SCREEN_CHAT&&offered_version){
+        if(!offer_key_ready)return;
+        if(key==kb_KeyLeft)offer_select=false;
+        else if(key==kb_KeyRight)offer_select=true;
+        else if(key==kb_KeyClear||key==kb_KeyEnter){
+            bool install=key==kb_KeyEnter&&offer_select;
+            uint32_t v=offered_version;
+            offered_version=0;
+            // Remember dismissals AND attempted releases. If the user boots
+            // the older slot after an unsuccessful upgrade, it stays usable.
+            if(v>deferred_version)deferred_version=v;
+            ti_SetGCBehavior(theme_before_gc,theme_after_gc);
+            bool saved=update_deferred_save(deferred_version);
+            ti_SetGCBehavior(NULL,NULL);
+            if(install)open_updater(false);
+            else note(saved?"Update dismissed. MODE to update later.":"Dismissed for this session. MODE to update later.");
+        }
+        return;
+    }
     if(screen==SCREEN_CHAT) {
         notice[0]=0;
         if(selecting) {
@@ -1442,7 +1497,7 @@ static void press(kb_lkey_t key) {
                 tool_confirm=0;
                 if(tool_kind==TK_ROLLBACK){
                     if(begin(P_ROLLBACK,NULL,0,JOB_UPDATE)){
-                        rollback_request=true;update_flow=true;update_manual=true;screen=SCREEN_UPDATE;
+                        rollback_request=true;update_flow=true;update_manual=true;update_probe=false;screen=SCREEN_UPDATE;
                     }
                 }else{
                     uint8_t b[4];put32(b,tool_rows[tool_selection].id);
@@ -1665,10 +1720,13 @@ static void wait_exit_key(void){
     while(read_key()){}
 }
 int main(void) {
+    deferred_version=update_deferred_load();
     if(updater_skip_auto())update_auto_blocked=true;
     if(slot_receipt_read(&receipt_state,&receipt_slot,&receipt_version)){
         if(receipt_version>PI84_VERSION&&receipt_state!=UP_COMMITTED){
-            update_auto_blocked=true;note("Previous update incomplete. MODE to retry.");
+            // Defer this failed version rather than all future releases.
+            if(receipt_version>deferred_version)deferred_version=receipt_version;
+            note("Previous update incomplete. MODE to retry.");
         }else if(receipt_version==PI84_VERSION&&receipt_slot==PI84_SLOT){
             note("Pi84 update running successfully.");
         }
@@ -1682,6 +1740,7 @@ int main(void) {
     while(!exiting) {
         if(err==USB_SUCCESS) service_usb();
         kb_lkey_t key=read_key();
+        if(offered_version&&!key)offer_key_ready=true;
         if(key!=previous) {if(key) press(key);previous=key;repeat=clock();repeating=false;}
         else if(key&&(key==kb_KeyUp||key==kb_KeyDown||key==kb_KeyLeft||key==kb_KeyRight||key==kb_KeyDel)
                 &&elapsed(repeat,repeating?80:350)) {press(key);repeat=clock();repeating=true;}

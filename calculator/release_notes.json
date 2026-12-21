@@ -1,9 +1,11 @@
 {
-  "version": "0.4.3",
-  "previous": "0.4.2",
+  "version": "0.4.4",
+  "previous": "0.4.3",
   "date": "2026-12-21",
   "changes": [
-    "OTA test release. Confirm the Pi and calculator both update to v0.4.3 using the dedicated P84UPD updater from v0.4.2.",
-    "No feature or settings changes. Existing conversations and previous calculator slot remain intact. The User guide and Latest update sections remain available."
+    "New centered update dialog shows the available version with Dismiss and Update. Dismiss is selected by default. LEFT / RIGHT selects; ENTER confirms; CLEAR dismisses.",
+    "Dismissed or attempted release versions are remembered across launches. Newer releases can prompt again. MODE > Check for update remains available.",
+    "The Pi stops auto-launching old v0.4.2 and v0.4.3 chat slots when an update is available, so recovery remains possible. The dedicated updater and animated progress bar are unchanged.",
+    "User guide and Latest update explain consent and manual retry."
   ]
 }

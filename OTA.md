@@ -1,4 +1,23 @@
-# Pi84 signed over-the-air updates (v0.4.2)
+# Pi84 signed over-the-air updates (v0.4.4)
+
+## Update consent (v0.4.4)
+
+On a v0.4.4 or newer Pi and compatible calculator app, automatic detection only
+shows a centered dialog. Dismiss is preselected; LEFT/RIGHT chooses, ENTER
+confirms, CLEAR dismisses. The calculator stores the highest dismissed or attempted
+version, so reconnecting or opening the retained slot does not immediately offer
+that same release again; a higher version can prompt. MODE > Check for update
+always permits an explicit retry. The existing dedicated updater continues to
+perform all transfers and uses its animated progress screen.
+
+The v0.4.4 Pi returns no automatic offer to v0.4.2/v0.4.3 chat clients, which
+previously launched the updater immediately. They can still update manually via
+MODE. Legacy report-capable pre-v0.4.2 chat clients are suppressed when their
+running report matches an automatic transfer request. Dedicated receiver and
+legacy manual transfer paths remain compatible. These protections require the
+updated Pi runtime; rolling back the Pi itself to old software also rolls back its
+behavior. The separate opt-in native USB automatic sync can bypass the calculator
+dialog and should stay disabled when manual consent is desired.
 
 ## Dedicated updater (v0.4.2)
 

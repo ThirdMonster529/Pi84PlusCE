@@ -135,14 +135,14 @@ class UpdaterTests(unittest.TestCase):
     def test_probe_without_transfer_and_pending(self):
         with tempfile.TemporaryDirectory() as d, PTY(d) as link:
             self.assertTrue(link.receive(p.FEATURES,0).payload[0]&16)
-            link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,0x401,5))
-            self.assertEqual(link.receive(p.UPDATE_NONE,9).payload,b"UPDATER")
+            link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,0x401,13))
+            self.assertEqual(link.receive(p.UPDATE_NONE,9).payload,b"OFFER"+struct.pack("<I",VERSION))
             with self.assertRaises(AssertionError):link.receive(p.UPDATE_BEGIN,9,.15)
-            link.send(p.UPDATE_CHECK,10,struct.pack("<BIB",0,VERSION,5))
+            link.send(p.UPDATE_CHECK,10,struct.pack("<BIB",0,VERSION,13))
             self.assertEqual(link.receive(p.UPDATE_NONE,10).payload,b"")
             with patch.object(update_assets,"PENDING",Path(d)/"pending"):
                 update_assets.PENDING.touch()
-                link.send(p.UPDATE_CHECK,11,struct.pack("<BIB",0,0x401,5))
+                link.send(p.UPDATE_CHECK,11,struct.pack("<BIB",0,0x401,13))
                 self.assertEqual(link.receive(p.UPDATE_NONE,11).payload,b"WAIT")
     def test_updater_bundle(self):
         data=base64.b64decode(UPDATER)

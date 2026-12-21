@@ -1,6 +1,15 @@
-# Pi84 v0.4.3 — TI-84 Plus CE AI chat
+# Pi84 v0.4.4 — TI-84 Plus CE AI chat
 
 A native calculator chat application and lightweight Raspberry Pi gateway for Groq, OpenAI and compatible chat servers. Pi84 uses the calculator as its user interface; **inference runs on the selected AI server, not on the Pi or calculator**.
+
+## v0.4.4 — December 21, 2026
+
+Pi84 v0.4.4 adds a centered, optional update prompt with Dismiss and Update buttons, showing the available version before launching the dedicated updater. Dismissals and attempted versions are remembered across app launches, and manual update checks remain available. The Pi also stops auto-triggering older v0.4.2 and v0.4.3 chat slots, making recovery safer after a problematic update. The signed update process, animated updater and saved conversations are unchanged.
+
+- **First installation:** on v0.4.2–v0.4.3 use MODE > Check for update to install v0.4.4 from the signed release. Keep the existing P84UPD.
+- When a newer installed Pi release is detected, select Dismiss or Update with LEFT/RIGHT; ENTER confirms, CLEAR dismisses. Dismiss is the default.
+- Dismissed and attempted version numbers are stored in the small archived P84DEFR AppVar. This prevents a repeat offer for the same version after re-opening an older compatible slot. A higher version can prompt again. MODE > Check for update bypasses this preference explicitly.
+- Older v0.4.2/v0.4.3 apps cannot render the dialog, so the v0.4.4 Pi responds silently to their old automatic probes. Older backends cannot enforce this change. Optional native USB auto sync is a separate opt-in mechanism; leave it disabled for confirmation-only updating.
 
 ## v0.4.3 — December 21, 2026 (OTA test)
 
@@ -161,7 +170,7 @@ No SD-card reflash is required. Back up your calculator with TI Connect CE, and 
    cat /opt/pi84-current/VERSION
    ```
 
-   Expected version: 0.4.3. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
+   Expected version: 0.4.4. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
 
 4. For a local v0.4.3 OTA test, keep v0.4.2 and P84UPD already installed on the calculator. Open Pi84 with the Pi connected and choose MODE > Check for update. Confirm v0.4.3 in the top bar and `running_confirmed` in the Pi journal. Back up first.
 

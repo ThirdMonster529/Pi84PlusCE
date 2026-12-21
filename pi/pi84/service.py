@@ -43,6 +43,7 @@ class Session:
         self.update_acks = queue.Queue(maxsize=8)
         self.update_request = None
         self.restart_until = 0
+        self.reported_slot = None
 
     def ensure_history(self):
         if self.store is None:
@@ -196,9 +197,18 @@ class Session:
             if result == "WAIT":
                 self.emit(p.UPDATE_NONE,req,b"WAIT",cancel)
             elif probe:
-                # Large app only asks whether its installed Pi has a newer
-                # calculator payload. Never emit a transfer for a probe.
-                self.emit(p.UPDATE_NONE,req,b"UPDATER" if result is not None else b"",cancel)
+                # Only the new consent-capable probe gets an offer. Older
+                # 0.4.2/0.4.3 chat apps auto-launch on UPDATER; return an empty
+                # response instead so they stay usable as rollback slots.
+                offer=b"OFFER"+result[0][1:5] if result is not None and frame.payload[5]==13 else b""
+                self.emit(p.UPDATE_NONE,req,offer,cancel)
+            elif (not manual and modern and running<0x402 and
+                  self.reported_slot==(slot,running)):
+                # Pre-standalone chat versions that report their running slot
+                # also auto-transfer. Suppress those automatic requests, but
+                # still support a dedicated helper (which sends no report)
+                # and all explicit/manual requests.
+                self.emit(p.UPDATE_NONE,req,b"",cancel)
             elif manual and update_assets.PENDING.exists():
                 self.emit(p.UPDATE_NONE,req,b"WAIT",cancel)
             elif manual:
@@ -441,13 +451,15 @@ class Session:
             self.emit(p.STATUS, payload=self.network.status())
             self.prefs()
             self.emit(p.UPDATE_CAPS,payload=b"\x01")
-            self.emit(p.FEATURES,payload=b"\x1f")
+            self.emit(p.FEATURES,payload=b"\x3f")
             return
         if not self.handshake:
             return
         if frame.kind==p.UPDATE_REPORT and frame.request==0:
             try:
-                self.ota_journal.running(*calc_ota.decode_report(frame.payload))
+                report=calc_ota.decode_report(frame.payload)
+                self.ota_journal.running(*report)
+                self.reported_slot=report[:2]
                 self.emit(p.UPDATE_REPORT_OK)
             except ValueError:
                 LOG.warning("Invalid calculator update report ignored")
