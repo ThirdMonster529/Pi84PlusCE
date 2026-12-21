@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build the two calculator slots, fixed launcher and runtime archive."""
 import importlib.util
+import base64
 import re
 import shutil
 import subprocess
@@ -40,6 +41,10 @@ def main():
     subprocess.run(["make","clean"],cwd=CALC/"launcher",check=True)
     subprocess.run(["make","-j2"],cwd=CALC/"launcher",check=True)
     shutil.copyfile(CALC/"launcher/bin/PI84.8xp",RELEASE/"PI84.8xp")
+    (PI/"pi84/native_assets.py").write_text(
+        "# Generated from the matching release; included in signed runtime.\n"
+        "LAUNCHER = "+repr(base64.b64encode((RELEASE/"PI84.8xp").read_bytes()).decode("ascii"))+"\n"
+        "CLIBS = "+repr(base64.b64encode((RELEASE/"clibs.8xg").read_bytes()).decode("ascii"))+"\n")
     shutil.copyfile(PI/"pi84/release_format.py",PI/"bootstrap/release_format.py")
     with tarfile.open(RELEASE/fmt.ASSET,"w:gz") as tar:
         for f in [PI/"VERSION",*sorted((PI/"pi84").glob("*.py")),*sorted((PI/"calculator").glob("*.8xp"))]:

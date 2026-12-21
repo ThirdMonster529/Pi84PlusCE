@@ -1,11 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
+upgrade=0
+if [[ $# -eq 1 && "$1" == "--upgrade" ]]; then upgrade=1; elif [[ $# -ne 0 ]]; then echo "Usage: sudo bash install.sh [--upgrade]"; exit 2; fi
 if [[ $EUID -ne 0 ]]; then echo "Run: sudo bash install.sh"; exit 1; fi
 if ! command -v apt-get >/dev/null; then echo "Use Raspberry Pi OS Bookworm or Trixie Lite."; exit 1; fi
 apt-get update
 apt-get install -y --no-install-recommends python3-serial python3-requests python3-pil network-manager dnsmasq-base ca-certificates openssl
-if ! command -v rpicam-still >/dev/null && ! command -v libcamera-still >/dev/null; then
+if { ! command -v rpicam-still >/dev/null && ! command -v libcamera-still >/dev/null; } || { ! command -v rpicam-vid >/dev/null && ! command -v libcamera-vid >/dev/null; }; then
   if apt-cache show rpicam-apps-lite >/dev/null 2>&1; then
     apt-get install -y --no-install-recommends rpicam-apps-lite
   elif apt-cache show rpicam-apps >/dev/null 2>&1; then
@@ -32,7 +34,28 @@ else
 fi
 cp bootstrap/*.py /opt/pi84-bootstrap/
 # Initial install or migration only: keep an existing OTA-selected runtime.
-if [[ ! -L /opt/pi84-current ]]; then ln -s "$runtime" /opt/pi84-current; fi
+if [[ ! -L /opt/pi84-current ]]; then
+  ln -s "$runtime" /opt/pi84-current
+elif [[ $upgrade -eq 1 ]]; then
+  # User-authorized local upgrade, not the unattended signed OTA path.
+  # Preserve the previous runtime and all state. Never downgrade implicitly.
+  python3 - "$runtime" <<'PYTHON'
+import sys
+from pathlib import Path
+sys.path.insert(0,"/opt/pi84-bootstrap")
+import ota
+new=Path(sys.argv[1])
+old=ota.CURRENT.resolve()
+if ota.version_number(ota.current_version(new)) < ota.version_number(ota.current_version(old)):
+    raise SystemExit("Refusing downgrade. See OTA.md for recovery.")
+if ota.PENDING.exists():
+    raise SystemExit("An OTA probation is pending; resolve it before manual upgrade.")
+if new!=old:
+    print("Previous runtime retained:",old)
+    ota.activate(new)
+    print("Activated local release:",new)
+PYTHON
+fi
 install -m 0644 systemd/pi84.service /etc/systemd/system/pi84.service
 install -m 0644 systemd/90-pi84.rules /etc/udev/rules.d/90-pi84.rules
 udevadm control --reload-rules

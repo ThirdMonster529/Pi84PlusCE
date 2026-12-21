@@ -55,3 +55,39 @@ Local physical USB trust model; no authentication on the serial interface. The W
 
 ## OTA addition
 Version is major<<16 | minor<<8 | patch. Calculator files are the protected native program payload without the TI transfer header or two-byte variable length. The Pi validates the .8xp header and checksum before transferring that exact inactive-slot payload. The calculator validates each offset, total length, native token, CRC32 and readback before archiving and committing its metadata. OTA is compatible with the existing framing and does not require flashing TI OS. The calculator trusts the connected Pi; the Pi verifies GitHub releases using a pinned Ed25519 public key. See OTA.md.
+
+## v0.3.0 extensions (same frame format)
+
+Modern capability is announced by PREF_STATE after HELLO. Legacy clients may ignore unknown frames. A modern calculator requests CHAT_CURRENT to activate durable history.
+
+| Kind | Command | Payload |
+|---:|---|---|
+| 10 | PREF_SET | model u8, effort u8, max tokens u16, length u8 |
+| 11 | CHAT_LIST | list page u16 |
+| 12 | CHAT_OPEN | conversation ID u32 |
+| 13 | CHAT_PAGE | page u16 (0=newest) |
+| 14 | CHAT_RENAME | conversation ID u32 + ASCII title |
+| 15 | CHAT_DELETE | conversation ID u32 |
+| 16 | EDIT_CHAT | saved user-message ID u32 + replacement prompt |
+| 17 | LIVE_FRAME | Empty; request one 160x120 palette frame |
+| 18 | LIVE_STOP | Empty; stop capture process and clear attachment |
+| 19 | CHAT_CURRENT | Empty; current saved conversation, newest page |
+| 20 | USAGE_GET | Empty |
+| 21 | SAVED_PHOTO | saved user-message ID u32 |
+
+| Kind | Response | Payload |
+|---:|---|---|
+| 140 | PREF_STATE | same five-byte encoding as PREF_SET |
+| 141 | LIST_BEGIN | page u16, more u8 |
+| 142 | LIST_ROW | conversation ID u32, message count u32, title ASCII |
+| 143 | PAGE_BEGIN | conversation ID u32, page u16, older-page flag u8 |
+| 144 | MESSAGE_BEGIN | message ID u32, role u8 (0=user, 1=assistant), photo flag u8 |
+| 145 | MESSAGE_DATA | ASCII text fragment |
+| 146 | MESSAGE_END | Empty |
+| 147 | USAGE_STATE | six u32 (minute requests/tokens, day requests/tokens, last input/output), flags u8, cooldown seconds u32 |
+| 148 | LIVE_END | Empty; live frame complete |
+| 149 | CHAT_TITLE | ASCII title |
+
+Defaults and enums: model 0 GPT-OSS, 1 Qwen, 2 custom (display-only); effort 0 none, 1 low, 2 medium, 3 high; length 0 concise, 1 balanced, 2 detailed. Supported caps 512, 1024, 1536, 2048, 3072, 4096. Usage flags: bit 0 last call exact, bit 1 both rolling-window totals exact. All numeric types are unsigned little endian.
+
+List pages contain at most six conversations; history pages at most six display parts, with each part bounded to 2800 characters. A long response may have multiple parts with the same message ID. Current history and subsequent successful replies are stored only for modern clients; older clients continue to use ephemeral context. SAVED_PHOTO uses PREVIEW_BEGIN/DATA/PREVIEW_END without setting a new attachment. LIVE_FRAME uses PREVIEW_BEGIN/DATA/LIVE_END. CAPTURE stops live preview before obtaining a still image. Both still and live preview are bounded and offset checked. Preference/usage/list/page commands are terminated by DONE or ERROR.

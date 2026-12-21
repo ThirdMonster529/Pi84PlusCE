@@ -77,6 +77,19 @@ class WireTests(unittest.TestCase):
             self.assertEqual(received, frames)
 
 
+class KeyboardTests(unittest.TestCase):
+    def test_full_alphabet_matches_physical_ti84_labels(self):
+        # TI-84 Plus CE keyboard mapping, TI online calculator guide pp. 62–63.
+        source = (ROOT / "calculator/src/main.c").read_text()
+        table = source.split("static const keymap_t keys[]={", 1)[1].split("};", 1)[0]
+        actual = dict(re.findall(r"\{kb_Key(\w+),'([a-z])',", table))
+        expected = dict(zip(
+            "Math Apps Prgm Recip Sin Cos Tan Power Square Comma LParen RParen Div Log 7 8 9 Mul Ln 4 5 6 Sub Sto 1 2".split(),
+            "abcdefghijklmnopqrstuvwxyz"))
+        self.assertEqual(actual, expected)
+        self.assertIn("{kb_KeyVars,0,", table)
+
+
 class WrapTests(unittest.TestCase):
     def test_native_wrapping(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -298,7 +311,7 @@ class IntegrationTests(unittest.TestCase):
                 with patch("pi84.groq.stream",side_effect=fake_stream) as mocked, patch("pi84.camera.capture",return_value=(b"jpeg",preview)):
                     worker.start()
                     send(p.HELLO,0,b"PI84/1")
-                    self.assertEqual(read_until(p.STATUS,0)[-1].payload,b"READY\nGroq ready")
+                    self.assertEqual(next(f.payload for f in read_until(p.STATUS,0) if f.kind==p.STATUS),b"READY\nGroq ready")
                     send(p.CHAT,1,b"hello")
                     frames=read_until(p.DONE,1)
                     self.assertEqual(b"".join(f.payload for f in frames if f.kind==p.CHUNK),b"Hello from Pi84")

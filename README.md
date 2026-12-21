@@ -1,210 +1,171 @@
-# Pi84 — v0.2.1 OTA hardware-test release
+# Pi84 v0.3.0 — TI-84 Plus CE AI chat
 
-A native messaging-style TI-84 Plus CE application and a headless Raspberry Pi Zero W backend. This is a fresh implementation, not a fork of calcGPT. The prebuilt calculator binary was compiled with CE C/C++ Toolchain v15.0.
+A native calculator chat application and lightweight Raspberry Pi gateway for Groq. Pi84 uses the calculator as its user interface; **the AI inference runs at Groq, not on the Pi or calculator**.
 
-## 1. What is in the package?
+## What's new
 
-| Location | Contents |
-|---|---|
-| `release/PI84.8xp` | Fixed A/B calculator launcher |
-| `release/P84A.8xp` | Initial chat application (slot A) |
-| `release/P84B.8xp` | Alternate slot build for OTA (do not transfer for initial setup) |
-| `release/pi84-runtime.tar.gz` | Unsigned runtime bundle for GitHub releases |
-| `OTA.md` | Signed OTA publishing, provisioning and recovery guide |
-| `release/clibs.8xg` | Official matching CE C libraries (v15.0) |
-| `calculator/src/` | Native C UI, pixel-width word wrapping, USB protocol |
-| `calculator/makefile` | CE toolchain build |
-| `pi/pi84/` | Python USB, Groq, camera, Wi-Fi and setup service |
-| `pi/install.sh` | Raspberry Pi installer |
-| `pi/doctor.sh` | Diagnostic script for OS, Wi-Fi, serial, camera and logs |
-| `tests/` | Host-side tests and simulated serial integration |
-| `docs/` | Wire protocol, test results, upstream licenses |
+- Saved conversations on the Pi: reopen, rename, delete, new conversation, and paging through long answers.
+- Edit/resend a saved user message into a new conversation branch (the original remains unchanged).
+- GPT-OSS 120B or Qwen 3.8 27B model selection; Qwen-only camera controls.
+- Live camera viewfinder, fit/fill toggle, capture, still-image review, optional text prompt, and saved photo review.
+- Reasoning effort, answer-length preference, independent 512–4096 generated-token cap, and explanations of token cost.
+- Recent local API usage, exact/estimated indicators, rate-limit cooldown, and no automatic repeated calls after a 429.
+- WPA2-Personal/RSN with AES-CCMP for the setup hotspot.
+- Optional native USB file installation when Pi84 is **not** running on the calculator. Existing running-app serial OTA remains supported.
+- Existing alphabet key-map fix, CRC-framed USB transport, signed Pi updates and A/B calculator slots retained.
 
-**Hardware-test release:** the launcher and both program slots compile and the 21 host tests pass; no real TI-84 Plus CE, Pi Zero W, or camera was attached to the development environment. Follow the staged hardware checks below. Back up calculator variables before testing any new native program.
+See [validation](docs/TEST-RESULTS.md) for what was tested on the development host and what still needs a physical calculator/Pi.
 
-## 2. Raspberry Pi installation (first)
+## Hardware/software
 
-Use **Raspberry Pi OS Lite (32-bit)**, ideally Bookworm for the first test. Trixie Lite is also the intended target, but both need physical verification. The original Zero W is ARMv6 and cannot run the 64-bit images. Raspberry Pi Imager may list Bookworm under legacy images.
+- TI-84 Plus CE; target OS 5.2.2 with Cesium or CEAshell available.
+- Raspberry Pi Zero W, Raspberry Pi OS Lite **Bookworm 32-bit** recommended. Trixie is not hardware-verified.
+- Pi USB **data** port with a USB OTG host adapter and appropriate calculator data cable. Power Pi separately at its power port. Do not use the power-only port for calculator USB.
+- Optional CSI camera supported by the OS camera stack (no camera required for text chat).
+- Internet access and a valid Groq API key: https://console.groq.com/keys
 
-1. Flash the SD card. Set a username/password, hostname (e.g. `pi84`), locale, correct Wi-Fi country and enable SSH in Raspberry Pi Imager. Temporarily configure Wi-Fi so the Pi has Internet access to install packages. Boot and SSH to the Pi.
-2. Extract the Pi84 ZIP on your PC. Copy the **pi** directory over to the Pi. For example (PowerShell on Windows, after changing into the extracted Pi84 folder):
+## Upgrade your existing Pi84 installation
+
+No SD-card reflash is required. Back up your calculator with TI Connect CE, and keep a copy of /var/lib/pi84 and the known-good release. The installer preserves existing Wi-Fi profiles, local settings and old runtime directories.
+
+1. Extract this ZIP. Open PowerShell in the extracted **Pi84** folder (it contains pi, calculator, release and tools).
+2. Copy the Pi folder to a **new** directory on your Pi (replace username/hostname if different):
 
    ```powershell
-   scp -r pi YOUR_PI_USER@pi84.local:~/pi84-install
-   ssh YOUR_PI_USER@pi84.local
+   scp -r pi pi@pi.local:~/pi84-v030
+   ssh pi@pi.local
    ```
 
-   Replace the username and hostname with the ones you actually configured. The original Pi Zero W requires 2.4 GHz Wi-Fi; ensure your router or phone hotspot supports it.
-3. Run:
+3. Run over SSH:
 
    ```bash
-   cd ~/pi84-install
-   sudo bash install.sh
-   ```
-
-   This installs distro Python packages (no heavyweight OpenAI SDK), NetworkManager, dnsmasq-base and camera tools if available. It copies the backend to `/opt/pi84-runtime/0.2.1`, installs the fixed bootstrap in `/opt/pi84-bootstrap`, creates the systemd service and enables it for future boots. On a fresh installation it prints the default setup SSID `Pi84PlusCE` and password `rasberryti`. Existing custom setup credentials are preserved. The installer does not start the new service automatically on the current boot so SSH remains connected until you choose.
-4. Before starting it, verify the camera:
-
-   ```bash
-   rpicam-hello --list-cameras
-   rpicam-still --nopreview --timeout 1000 --width 1920 --height 1080 -o /tmp/pi84-test.jpg
-   ```
-
-   On an installation using the old tool names, substitute `libcamera-hello` and `libcamera-still`. If no camera appears or capture fails, confirm the actual Arducam module model, OS compatibility, ribbon orientation and sensor overlay against Arducam's instructions. No vendor-specific overlay is automatically installed because the sensor is unknown.
-
-5. Start the service:
-
-   ```bash
+   cd ~/pi84-v030
+   sudo bash install.sh --upgrade
    sudo systemctl start pi84
+   cat /opt/pi84-current/VERSION
    ```
 
-   SSH may disconnect when the Pi switches its Wi-Fi to setup mode. It starts automatically on future boots.
+   Expected version: 0.3.0. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
 
-## 3. Calculator installation
+4. Open the old PI84 calculator app with the USB link attached. It should receive the current payload through the existing A/B serial updater; use **MODE → Check calculator update** if needed. If this fails, use the manual calculator installation below.
 
-1. Install TI Connect CE: https://education.ti.com/en/products/computer-software/ti-connect-ce-sw
-2. Connect TI-84 Plus CE to the PC using a **data-capable** USB cable.
-3. Send `release/clibs.8xg` to calculator archive and both `release/PI84.8xp` (fixed launcher) and `release/P84A.8xp` (initial chat application) to the calculator. You do not need to transfer P84B on the first installation. If TI Connect cannot transfer a group, use the matching individually packaged libraries from https://github.com/CE-Programming/libraries/releases/tag/v15.0.
-4. Launch PI84 (not P84A) using an installed native-program launcher (for example a compatible Cesium setup), or the OS's native `Asm(` mechanism if available. On newer OS releases which block native programs, consult the launcher documentation for your exact version: https://yvantt.github.io/arTIfiCE/ and https://github.com/mateoconlechuga/cesium. This package does not modify the calculator OS or include any launcher.
+## Fresh installation
 
-Disconnect the PC cable. Use a **micro-USB OTG host adapter** on the Pi Zero W port labeled `USB` (not `PWR IN`) and a calculator-compatible mini-USB data cable. Power the Pi from its separate power input. Do not connect two USB hosts or attempt to power the Pi from an unverified calculator battery circuit.
+Copy the pi folder as above, run `sudo bash install.sh` instead of the upgrade command, then `sudo systemctl start pi84`. It installs packages through apt, enables NetworkManager and Pi84, and validates the bundled payloads. No heavy Python AI SDK is required.
 
-When PI84 runs, it should expose a USB CDC ACM serial device; the Pi searches for USB VID/PID `16c0:05e1` and opens its `/dev/ttyACM*` device. The chat program's status starts at NO USB, changes to LINK, then displays the Pi's network state.
+Calculator files in **release/**:
+- `PI84.8xp`: launcher
+- `P84A.8xp`: initial chat app
+- `clibs.8xg`: CE shared libraries (install missing libraries; if already installed, use compatible versions and don't overwrite shared files blindly).
+- `P84B.8xp`: alternate slot supplied for release building; unnecessary on a fresh install.
 
-## 4. First-time Wi-Fi / Groq setup
+Use TI Connect CE to send the launcher, A slot and CLIBS as needed. Launch PI84 via Cesium/CEAshell. On an existing A/B installation, prefer serial or tested native sync rather than manually overwriting an active slot or metadata. Keep enough free RAM and archive space for a second slot and transfer. Never run an unknown calculator OS update.
 
-Before connecting to the setup network, obtain a Groq API key at https://console.groq.com/keys. Do not paste it into this chat or share it publicly.
+## Wi-Fi and API setup
 
-- Each time the Pi's backend starts, it gives NetworkManager about **30 seconds** to connect to saved networks. This timer starts when the backend starts, after any configured OTA startup check, not at electrical power-on. Wi-Fi scanning and starting the AP take additional time.
-- If there is no Wi-Fi connection after that period, or no working key/model on a connected network, the Pi opens its WPA2 setup network: **SSID `Pi84PlusCE`, password `rasberryti`** on a fresh installation.
-- The calculator automatically shows the SSID/password when it receives the setup status; or select MODE → Connection information. If needed, read the credentials on the Pi with `cd /opt/pi84-current && sudo python3 -m pi84 --print-setup`.
-- Join the setup network on your phone/PC. Many devices will show the captive portal automatically. If yours does not, open **http://10.42.0.1** (HTTP, not HTTPS).
-- Choose or enter your 2.4 GHz Wi-Fi SSID, password, API key (or leave it blank to retain the previously stored key), and model ID.
-- The default is `qwen/qwen3.8-27b`, which Groq's currently documented model list supports for both text and images. Model availability and rate limits vary; check https://console.groq.com/docs/models and https://console.groq.com/docs/rate-limits if needed.
-- Select **Save & connect**. The phone disconnects as the Pi uses its single Wi-Fi radio to join the chosen network. Successful networks are saved by NetworkManager. Invalid Wi-Fi credentials trigger a return to setup mode; invalid API keys/models reopen the setup portal after validation.
-- Once the Pi can authenticate to Groq and the model is listed, the calculator shows READY.
-- To enter setup even when connected, select MODE → Start Wi-Fi / API setup.
+When it cannot connect to a saved network within about 30 seconds or needs a valid API key, the Pi can start its setup AP; use MODE → Start Wi-Fi / API setup to start manually. On a fresh install:
 
-The portal supports open or WPA/WPA2 personal networks, hidden SSIDs, and manual entry. It does not implement WPA-Enterprise or upstream captive-portal sign-in. A WPA3-only or 5 GHz-only network may not be compatible with the original Zero W. Use an authorized personal/home network.
-
-The setup hotspot is password-protected and the web server is bound to the setup IP only. The form uses a per-session anti-CSRF token and does not log credentials. It is HTTP over the WPA2-protected local link, **not HTTPS**. The default hotspot password is intentionally shared across all fresh Pi84 installations and is public; use initial setup only in a trusted environment. For private use, edit `setup_ssid` and `setup_password` in the root-only configuration file as shown in section 6, using a new unique password of 8–63 characters before submitting sensitive information. Multiple nearby units with the same default SSID may be difficult to distinguish. Keys are stored as plaintext in a root-only (0600) configuration file, and Wi-Fi credentials live in NetworkManager's saved profiles. The OS administrator can read them; nmcli may temporarily expose Wi-Fi arguments to other local users while connecting. This is not a hardware-backed secret vault.
-
-Photos and prompts are sent over HTTPS to Groq. Do not photograph or upload private information without permission.
-
-## 5. Chat controls
-
-### Conversation
-
-| Key | Action |
+| Setting | Value |
 |---|---|
-| LEFT / RIGHT | Highlight camera / message box |
-| UP / DOWN | Scroll conversation (hold to repeat) |
-| ENTER | Activate highlighted control |
-| MODE | Settings |
-| CLEAR | Stop a running request, discard an attached photo, or open the exit option |
+| Network | Pi84PlusCE |
+| Password | rasberryti |
+| Portal | http://10.42.0.1 |
+| Wireless security | WPA2-Personal (RSN + CCMP/AES) |
 
-### Message editor
+If a phone doesn't open the captive popup, stay connected despite the no-internet warning and open the HTTP URL manually. On iOS, test with cellular/VPN temporarily disabled if necessary. If it remembers the previous hotspot's security parameters, forget that network and reconnect. The Wi-Fi security settings have been corrected in software but not verified with real iPhone hardware. The shared default password is public, and the local captive portal is HTTP: perform enrollment only in a trusted location. Do not expose the portal to the Internet. Existing custom setup credentials are preserved. The Pi stores Wi-Fi profiles in NetworkManager and the Groq key in root-only settings; no key is included in this release.
 
-The default mode uses the physical TI-84 alphabet labels in lowercase. Press ALPHA repeatedly to switch **abc → ABC → 123**. The 0 key inserts a space in letter modes. In numeric mode, the physical digits/operators work normally. The 2nd key toggles a symbols mode; DEL deletes the character before the cursor. LEFT/RIGHT move the insertion point, UP/DOWN go to the start/end, CLEAR cancels, ENTER sends.
+Select your Wi-Fi network and enter its password and API key; select an available model. The Pi closes setup and attempts normal networking again. Internet or model-list failures are reported without unnecessarily enabling setup for a temporary API problem.
 
-Frequently used symbols in 2nd mode: MATH [, APPS ], PRGM {, VARS }, SIN >, RECIP <, COS =, TAN !, ^ ?, x² :, comma ;, LOG @, LN #, STO _, and arithmetic keys. The 0 key remains a space. Use numeric mode to enter numbers (including 0).
+## Calculator controls
 
-### Camera
+| Context | Keys |
+|---|---|
+| Chat | LEFT/RIGHT highlight text or camera; ENTER select; UP/DOWN scroll; MODE menu |
+| Editor | ALPHA cycles lowercase/uppercase/numbers; 2nd toggles symbols; arrows move cursor; DEL backspace; ENTER send; CLEAR cancel |
+| Editor settings | MODE → AI settings/Token limit/Usage; CLEAR back to editor |
+| Camera | Qwen only: ENTER opens live view; LEFT/RIGHT fit/fill; ENTER capture; CLEAR cancel |
+| Captured still | LEFT/RIGHT choose option; ENTER select (retake, attach in editor, or discard); CLEAR discard |
+| Saved conversations | MODE → Saved conversations; UP/DOWN select; ENTER open/new; 2nd rename; DEL then ENTER confirms deletion; LEFT/RIGHT change page |
+| Saved message | On chat press 2nd, UP/DOWN select a saved user message; ENTER edit/resend; RIGHT view saved photo if any; CLEAR deselect |
+| Settings | UP/DOWN select setting; LEFT/RIGHT change; ENTER save; 2nd reset; CLEAR back |
+| Token usage | MODE → Token / rate usage; ENTER refresh; CLEAR return |
+| During reply | CLEAR cancels the active request; cancellation may take until blocked I/O returns |
 
-1. Select the dedicated camera icon using LEFT and press ENTER.
-2. The Pi captures a JPEG at 1920×1080 by default and sends a 160×120 paletted preview. Preview uses a letterbox to preserve aspect ratio.
-3. Select Retake / Accept / Cancel using LEFT/RIGHT, ENTER.
-4. Accept opens a text editor. Add a prompt or send immediately with ENTER when the field is empty.
-5. The Pi sends the higher-resolution JPEG to Groq; the calculator only receives the small preview and text response.
+The calculator uses the printed alphabet layout; special symbols use the secondary input layer. Text is rendered in ASCII (some Unicode gets converted or replaced). Long replies are streamed and paginated; older messages live on the Pi rather than all in calculator RAM.
 
-The camera is currently a still-image workflow, not live video. No physical shutter sound/LED control is added. The preview is not retained as a chat thumbnail; the chat displays a [Photo] marker.
+## Model and limits
 
-### Conversation memory
+The two built-in model IDs are `openai/gpt-oss-120b` (text only) and `qwen/qwen3.8-27b` (text and images). The portal may retain a custom model from an older installation; select one of the two supported models for the new calculator settings. Availability and allowed effort levels depend on Groq's current model API and your key. If a model is unavailable, choose another in settings/portal. There is no automatic paid fallback.
 
-The calculator keeps the most recent **8 message bubbles** in RAM, up to 3,000 ASCII characters each, and each user prompt is up to 480 characters. A new conversation clears both calculator and Pi session history via MODE → New conversation. The Pi retains the latest six complete exchanges (12 text messages); photo bytes are only included in the original image request. Reopening the calculator program or restarting/reconnecting the Pi can reset server-side context. There is no persistent chat log.
+Fresh default: GPT-OSS, low effort, balanced length, 1024 generated tokens. Existing model and credentials are preserved. GPT supports low/medium/high; Qwen additionally offers no reasoning. Photo attachment is blocked when text-only GPT is selected. A saved photo can still be reviewed locally.
 
-## 6. Diagnostics and configuration
+Limit choices: **512, 1024, 1536, 2048, 3072, 4096**. Default 1024 is a conservative starting point for free usage. One token is roughly four English characters or 0.75 English words; actual tokenization depends on language/content. The cap is generated tokens, not total per-request tokens. Reasoning can consume part of this cap, and input, conversation history and images cost additional tokens. Answer length is a separate prompt preference, not a guaranteed word count. High effort may improve depth but use quota faster. A bounded older context is used to manage input overhead; the stored conversation is not truncated to that context.
+
+Local usage shows requests and tokens for the past 60 seconds and 24 hours, per chosen model, with last input/output totals and retry time when provided by Groq. It tracks this Pi only, not other devices on your account, and estimates missing API usage fields. Provider-side quota is authoritative; limits and reset windows can change. See https://console.groq.com/docs/rate-limits. A 429 stops the request and waits for the retry cooldown when the provider supplies one; no automatic retry storm. Lower effort/limits or start a new conversation when appropriate.
+
+## Camera
+
+Reconnect the CSI ribbon with the Pi powered off and only with the proper connector locking mechanism. The sensor must actually be detected:
 
 ```bash
-sudo systemctl status pi84 --no-pager
-sudo journalctl -u pi84 -n 80 --no-pager
-sudo journalctl -u pi84 -f
-sudo systemctl restart pi84
-sudo bash ~/pi84-install/doctor.sh
+rpicam-hello --list-cameras
 ```
 
-With the service stopped, advanced settings can be edited at `/var/lib/pi84/config.json`. Do not publish this file; it contains the API key and the setup passphrase.
+Pi84 uses rpicam-vid (or libcamera-vid) for a persistent 160x120 MJPEG viewfinder at a requested 15 frames/s, downconverted to a 216-color palette for USB and scaled to the calculator display. Each frame is pulled on demand rather than queued indefinitely. This is a target, **not a measured FPS guarantee** on a first-generation Zero W. The separate still capture defaults to 1920x1080; autofocus behavior depends on the driver and sensor. A working camera is not needed for normal chat. Nothing is sent to Groq until you submit a photo prompt; live preview and saved-photo viewing remain local. An attached photo submitted to Groq is saved along with a completed exchange.
+
+## Conversation storage and privacy
+
+Completed exchanges and photos are stored in `/var/lib/pi84/conversations.sqlite3` (root-only). New/edit/rename/delete actions are local; edited messages create a branch with prior context while preserving the original. Cancelled or failed responses are not committed as complete history. Starting a new chat does not erase older chats. Photos can take SD-card space; delete unneeded conversations. Deletion removes them from the app database but is not guaranteed secure erasure of flash or backups. The data is not encrypted at rest. Back up the database with the service stopped. Text/selected photos and bounded conversation context are sent to Groq when a request is made.
+
+## OTA and optional native USB installation
+
+[OTA.md](OTA.md) has instructions for configuring your repository and signing a release with your own Ed25519 key. This archive is a local initial install/update; it is not a signed GitHub release and nothing has been published for you. Automatic GitHub checks are opt-in and run at service startup when Wi-Fi is available. The calculator supports existing CRC-checked A/B serial updates while the app is running.
+
+New optional **native USB installation** supports the normal calculator home screen (not running Pi84). It uses TiLP libraries, writes only the Pi84 program/metadata and missing shared libraries, checks the model and verifies each transfer by readback. It never installs TI OS, executes a program, or deletes other files. First back up with TI Connect CE. Native writes are **off by default** because physical USB has not been verified.
 
 ```bash
+cd ~/pi84-v030
+sudo bash native/install.sh
 sudo systemctl stop pi84
-sudoedit /var/lib/pi84/config.json
+cd /opt/pi84-current
+sudo python3 -m pi84.native_usb --probe
+```
+
+Connect one TI-84 Plus CE at its regular home screen, not in the chat app. The probe only lists variables and must confirm the exact model; if it fails, don't force it. If it succeeds, and you choose to test writes:
+
+```bash
+sudo python3 -m pi84.native_usb --sync
 sudo systemctl start pi84
 ```
 
-| Field | Default / purpose |
-|---|---|
-| camera_width, camera_height | 1920, 1080 — configure actual supported sensor mode |
-| camera_utility | empty = auto-detect rpicam-still/libcamera-still |
-| camera_index | 0 |
-| serial_port | empty = USB VID/PID auto-detect; set `/dev/ttyACM0` only for diagnostics if auto-detection fails |
-| setup_after | 30 seconds |
-| setup_ssid | Pi84PlusCE (fresh install) |
-| setup_password | rasberryti (fresh install; change for private use) |
-| wlan | wlan0 |
-| model | qwen/qwen3.8-27b |
+After successfully verifying on your actual device, opt in to automatic native sync with `sudo python3 -m pi84.native_usb --enable-auto` from /opt/pi84-current, then restart the service. Disable with `--disable-auto`. Launch PI84 manually after a sync. The native helper is an optional local installation; it does not update itself from GitHub. The launcher and shared library assets used by it come from the installed runtime. If a newer valid calculator slot exists, it is preserved.
 
-If your Arducam supports 4K, you can test 3840×2160 after the default works. The Pi Zero W has 512 MB RAM; 4K capture/encoding is heavier, and large JPEGs are resized/compressed for upload. Check camera stability and memory before increasing resolution.
-
-If the calculator never changes from NO USB, check OTG orientation and data cable; check whether opening PI84 creates a serial device on the Pi. If LINK appears but no READY/OFFLINE status, check the Pi log, `ls /dev/ttyACM*` and serial autodetection. If the camera fails but text chat operates, focus on camera driver/OS support.
-
-If the setup hotspot appears but the portal doesn't open, manually enter http://10.42.0.1. If neither works, check logs from the Pi's local console or power-cycle with a known saved network. If a local dnsmasq service already binds DHCP/DNS on wlan0/port 53, resolve that conflict rather than running two servers.
-
-Uninstall the service (keeps settings and saved Wi-Fi profiles):
+## Troubleshooting
 
 ```bash
-sudo systemctl disable --now pi84
-sudo rm /etc/systemd/system/pi84.service /etc/udev/rules.d/90-pi84.rules
-sudo systemctl daemon-reload
-sudo rm -rf /opt/pi84-bootstrap /opt/pi84-runtime
-sudo rm -f /opt/pi84-current
+sudo systemctl status pi84 --no-pager
+sudo journalctl -u pi84 -n 100 --no-pager
+cat /opt/pi84-current/VERSION
+nmcli device status
+nmcli connection show
+lsusb
+rpicam-hello --list-cameras
 ```
 
-Only remove `/var/lib/pi84` if you explicitly want to erase the stored API key and configuration. NetworkManager profiles named `pi84-wifi-...` remain available for reconnection.
+- No calculator detected: check Pi USB OTG/data port and data cable; launch PI84 for CDC mode. Native mode needs the app closed.
+- Hotspot: forget old iOS network, connect again, visit the portal directly. See logs if the connection fails.
+- API problem: choose an available model and valid key. Do not share API keys or paste config JSON publicly.
+- Blank/crash on calculator: use Cesium to launch the previous slot, and restore backup if necessary. See OTA.md for rollback.
+- For testing with camera disconnected, use GPT text-only mode and leave camera for later.
 
-## 7. Over-the-air updates
+## Build and verify
 
-See **OTA.md**. OTA is disabled until you configure a public GitHub release repository and pin your Ed25519 public signing key. From then on, the stable Pi bootstrap verifies signed releases on startup, stages new versions, and retains earlier releases. Calculator updates write only the inactive program slot, validate the payload, and let the fixed launcher select the newest valid slot. The launchers themselves and OS/library updates are manual. Start by testing basic hardware operation before enabling automatic updates.
+The source is included. Use CE C/C++ toolchain v15.0 on a development machine; on PATH run:
 
-## 8. Rebuilding / developing
-
-Download CEdev v15.0 from https://github.com/CE-Programming/toolchain/releases/tag/v15.0. On Windows open the toolchain shell or add its bin directory to PATH. On Linux add CEdev/bin to PATH. Keep the project path free of spaces if your make setup requires it.
-
-```sh
+```bash
 python3 tools/build_release.py
+PYTHONPATH=pi python3 -m unittest discover -s tests -v
+(cd pi && python3 -m pi84 --self-test)
 ```
 
-The script generates the fixed launcher, both calculator slots, and the matching runtime archive in `release/`. Increment the version in `pi/pi84/__init__.py` before building a new OTA release. The matching C libraries are included, with license notices in docs.
-
-To run the source/host tests on a Linux development computer:
-
-```sh
-python3 -m venv .venv
-. .venv/bin/activate
-pip install pyserial requests Pillow
-PYTHONPATH=pi python -m unittest discover -s tests -v
-```
-
-The integration test uses a real Linux pseudo-terminal with pyserial, mocked Groq responses and camera JPEG/preview data. C protocol testing uses the host C compiler to cross-check binary compatibility with Python; calculator firmware compilation uses CEdev. No live API key required.
-
-## 9. Initial testing checklist
-
-Test in order: (1) native program opens and exits using its settings menu; (2) status changes to LINK when connected; (3) setup hotspot works and credentials persist across power cycles; (4) send a short chat and scroll a long response; (5) capture photo and accept/retake/cancel; (6) disconnect USB while a response streams and reconnect; (7) wrong Wi-Fi password or expired key returns to setup; (8) test power cycle and recovery; (9) measure actual boot time and memory. Use this for normal learning and experimentation, not in exams where outside assistance is prohibited.
-
-## References
-
-- CE C/C++ Toolchain v15.0: https://github.com/CE-Programming/toolchain/releases/tag/v15.0
-- CE library pack: https://github.com/CE-Programming/libraries/releases/tag/v15.0
-- CE serial driver API: https://ce-programming.github.io/toolchain/
-- Raspberry Pi configuration and camera docs: https://www.raspberrypi.com/documentation/
-- NetworkManager reference: https://networkmanager.dev/docs/api/latest/nmcli.html
-- Groq vision docs: https://console.groq.com/docs/vision
+Host tests need Python 3, pyserial, requests, Pillow, OpenSSL 3 and a C compiler. CEdev warnings about missing GNU-stack annotations are upstream; builds link successfully. See docs/THIRD-PARTY.md and the included third-party license notices. See docs/PROTOCOL.md for the wire format.

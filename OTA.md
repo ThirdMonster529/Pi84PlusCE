@@ -1,4 +1,4 @@
-# Pi84 signed over-the-air updates (v0.2.1)
+# Pi84 signed over-the-air updates (v0.3.0)
 
 ## What happens automatically
 
@@ -10,11 +10,11 @@
 6. The calculator downloads the payload to its *inactive* protected program slot. It verifies each frame, byte offset, total length, CRC32, native-program token and readback. The active program remains unchanged. After disconnecting USB and ending GraphX, it archives the new program, writes its version/checksum marker, and attempts to launch the fixed PI84 launcher again.
 7. The fixed launcher selects the newest valid A/B slot. The other slot remains for recovery. If automatic relaunch does not work on your OS/shell, reopen PI84 manually.
 
-The GitHub repository is not itself trusted to run code. The private signing key determines which code your Pi accepts. The calculator trusts the physically connected Pi and uses CRC32 for integrity, not a separate signature verifier. Pi84 does not update the calculator's OS, Cesium, CE libraries, or its fixed launcher over the air. It does not update the stable Pi bootstrap itself. If a future release requires a new bootstrap or calculator launcher, that is a separate manual upgrade.
+The GitHub repository is not itself trusted to run code. The private signing key determines which code your Pi accepts. The calculator trusts the physically connected Pi and uses CRC32 for integrity, not a separate signature verifier. Pi84 never updates the calculator's OS or Cesium. Running-app serial OTA does not update CE libraries or the fixed launcher; optional native sync can install missing libraries and replace its managed launcher after slot verification. It does not update the stable Pi bootstrap itself. If a future release requires a new bootstrap or calculator launcher, that is a separate manual upgrade.
 
 ## Initial installation (one time)
 
-Use the v0.2.1 package, not the earlier v0.1.0 build. On the calculator transfer **clibs.8xg**, the new **PI84.8xp launcher**, and **P84A.8xp initial app**. Do NOT need to transfer P84B initially; the OTA mechanism will create it. Both P84A and P84B are included for release building. Launch PI84 from Cesium or CEAshell. OS 5.2.2 supports native programs; you already have the relevant shells. The new PI84 file replaces the old direct chat application. Back up your calculator first.
+Use the v0.3.0 package, not the earlier v0.1.0 build. On the calculator transfer **clibs.8xg**, the new **PI84.8xp launcher**, and **P84A.8xp initial app**. Do NOT need to transfer P84B initially; the OTA mechanism will create it. Both P84A and P84B are included for release building. Launch PI84 from Cesium or CEAshell. OS 5.2.2 supports native programs; you already have the relevant shells. The new PI84 file replaces the old direct chat application. Back up your calculator first.
 
 Install the Pi side using the README. Wi-Fi/API settings remain in /var/lib/pi84 and NetworkManager profiles; the old runtime is not overwritten.
 
@@ -48,14 +48,14 @@ This configures the repository and pins the public key in root-only settings. OT
 When changing Pi84:
 
 1. Edit source files as usual.
-2. Increment the version string in `pi/pi84/__init__.py` — e.g. change 0.2.1 to 0.2.2. Use numeric major.minor.patch with each component <= 255.
+2. Increment the version string in `pi/pi84/__init__.py` — e.g. change 0.3.0 to 0.3.1. Use numeric major.minor.patch with each component <= 255.
 3. Build both calculator slots and the matching Pi runtime with CEdev v15.0 available on PATH:
 
    ```bash
    python3 tools/build_release.py
    ```
 
-   The script updates the calculator compile-time version, builds P84A and P84B, and produces `release/pi84-runtime.tar.gz`, containing the Python modules and both compiled programs. The fixed PI84 launcher produced by this script is only needed for a **new manual installation**; it is not part of the OTA archive.
+   The script updates the calculator compile-time version, builds P84A and P84B, and produces `release/pi84-runtime.tar.gz`, containing the Python modules and both compiled programs. The standalone PI84 launcher is not a top-level runtime archive member. Its transfer bytes and shared library assets are also embedded in native_assets.py inside the signed runtime for the opt-in native USB helper. Running-app serial OTA still transfers only inactive payload slots.
 
 4. Sign the generated runtime on your PC (provide the path to your private key outside the repository):
 
@@ -63,7 +63,7 @@ When changing Pi84:
    python3 tools/sign_release.py /path/to/pi84-private.pem
    ```
 
-5. Create a GitHub **Release**, not just a Git commit, with a tag that matches the version exactly (e.g. **v0.2.2**). Upload all three files generated in the `publish/` folder as release assets:
+5. Create a GitHub **Release**, not just a Git commit, with a tag that matches the version exactly (e.g. **v0.3.1**). Upload all three files generated in the `publish/` folder as release assets:
 
    - pi84-manifest.json
    - pi84-manifest.sig
@@ -81,7 +81,7 @@ When changing Pi84:
 
 7. Connect/open the existing calculator app (or leave it open through Pi startup). When the backend is online, it automatically checks for the newer slot; **MODE → Check calculator update** also requests the currently installed Pi release manually. The app downloads and switches to the update when idle in chat.
 
-The package ships an unsigned initial runtime archive for v0.2.1. You can practice signing it without changing the existing installation, but the devices will not reinstall the same version. To exercise a real update, first build **v0.2.2** and publish it.
+The package ships an unsigned initial runtime archive for v0.3.0. You can practice signing it without changing the existing installation, but the devices will not reinstall the same version. To exercise a real update, first build **v0.3.1** and publish it.
 
 ## Recovery and diagnostics
 
@@ -97,7 +97,7 @@ The Pi keeps earlier version directories under /opt/pi84-runtime. If a new relea
 
 ```bash
 sudo systemctl stop pi84
-sudo ln -sfn /opt/pi84-runtime/0.2.1 /opt/pi84-current
+sudo ln -sfn /opt/pi84-runtime/0.3.0 /opt/pi84-current
 # Disable OTA temporarily to prevent reinstalling the release you rolled back.
 sudo mv /var/lib/pi84/ota.json /var/lib/pi84/ota.disabled.json
 sudo systemctl start pi84
@@ -113,7 +113,7 @@ Calculator recovery:
 - If the launcher fails on your OS, launch the known-good payload directly via Cesium; send an initial package back over TI Connect CE if needed. Only the inactive slot is written when an update arrives.
 - Make a TI Connect backup before testing the first OTA installation.
 
-Caveats: a valid CRC establishes file integrity, not that a new app is bug-free. The calculator has no independent cryptographic trust anchor, and storage operations, archive GC, launcher handoff, and exact free-memory behavior on OS 5.2.2 need physical testing. A two-slot update requires enough free calculator RAM for the incoming protected program (up to the bounded 48,000 bytes, plus normal OS overhead) and enough archive for both slots. The launcher and stable bootstrap are intentionally kept outside the regular updater. Release transport uses HTTPS; release authenticity is pinned to your external signing key.
+Caveats: a valid CRC establishes file integrity, not that a new app is bug-free. The calculator has no independent cryptographic trust anchor, and storage operations, archive GC, launcher handoff, and exact free-memory behavior on OS 5.2.2 need physical testing. A two-slot update requires enough free calculator RAM for the incoming protected program (up to the bounded 48,000 bytes, plus normal OS overhead) and enough archive for both slots. The stable bootstrap and optional native link helper are intentionally kept outside the regular updater. The serial path never writes the launcher. Release transport uses HTTPS; release authenticity is pinned to your external signing key.
 
 ## Notes about your Pi Zero W
 
@@ -126,3 +126,15 @@ rpicam-hello --list-cameras
 ```
 
 Do not install a sensor-specific overlay until the sensor is identified. The initial output remains at 1920x1080 for resource use on an original Zero W, configurable after hardware testing.
+
+## v0.3.0 native USB sync (optional)
+
+See README.md for the native/install.sh and --probe / --sync / --enable-auto steps.
+The helper uses normal TI USB transfer mode while the calculator is at its home screen.
+After a verified sync, automatic native sync can be enabled for subsequent connections.
+It checks the model, preserves existing shared libraries, writes an inactive slot with
+readback before committing metadata, and writes the launcher last. If a transfer fails,
+it stops rather than retrying writes. The helper remains a local installation, and
+its auto-write setting is OFF by default. Do not enable it until a real read-only
+probe and controlled manual sync have passed on your calculator. No TI OS changes
+or remote program execution are performed. Existing serial OTA works without this helper.

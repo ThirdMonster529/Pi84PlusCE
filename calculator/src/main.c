@@ -37,18 +37,46 @@
 #define COLOR_INPUT 10
 #define COLOR_TRANSPARENT 255
 
-typedef enum { SCREEN_CHAT, SCREEN_EDIT, SCREEN_PREVIEW, SCREEN_MENU, SCREEN_INFO } screen_t;
-typedef enum { JOB_NONE, JOB_CHAT, JOB_CAPTURE, JOB_OTHER, JOB_UPDATE } job_t;
+typedef enum { SCREEN_CHAT, SCREEN_EDIT, SCREEN_PREVIEW, SCREEN_MENU, SCREEN_INFO, SCREEN_PREF, SCREEN_LIST, SCREEN_USAGE, SCREEN_LIVE, SCREEN_TOKEN } screen_t;
+typedef enum { JOB_NONE, JOB_CHAT, JOB_CAPTURE, JOB_OTHER, JOB_UPDATE, JOB_PAGE, JOB_LIST, JOB_PREF, JOB_USAGE, JOB_LIVE } job_t;
 typedef struct {
     char body[MSG_CAP+1];
     uint16_t len, lines, width, height;
-    bool user;
+    bool user, photo;
+    uint32_t id;
 } message_t;
 static message_t messages[MSG_COUNT];
 static uint8_t count=0;
 static struct { uint8_t width,height,data[PW*PH]; } preview_image;
 #define preview (preview_image.data)
 static uint16_t preview_received;
+static bool live_valid, live_exit, live_shutter, saved_photo_view, live_zoom=true;
+static clock_t last_live;
+static bool modern, page_ready, reload_page, page_more, list_more, list_refresh;
+static bool selecting, confirm_delete, menu_from_edit;
+static uint8_t selected_message, menu_top, pref_row, list_select, list_count;
+static uint16_t page_num, list_page;
+static bool page_newer;
+static uint32_t chat_id, edit_id, rename_id;
+static bool edit_photo;
+static char chat_title[41]="Pi84";
+static struct {uint32_t id, count; char title[41];} chat_rows[6];
+typedef struct {uint8_t model, effort, length; uint16_t limit;} preference_t;
+static preference_t prefs={2,1,1,1024}, draft;
+static const uint16_t token_steps[]={512,1024,1536,2048,3072,4096};
+static const char *model_names[]={"GPT-OSS 120B","Qwen 3.8 27B","Custom"};
+static const char *effort_names[]={"None","Low","Medium","High"};
+static const char *length_names[]={"Concise","Balanced","Detailed"};
+static uint32_t usage_values[6], retry_seconds;
+static uint8_t usage_flags;
+static clock_t usage_time;
+static bool usage_loaded;
+static bool page_receiving;
+static uint32_t incoming_id;
+static bool incoming_user,incoming_photo;
+static uint16_t incoming_len;
+static char incoming_text[MSG_CAP+1];
+
 static bool preview_started, photo_attached;
 static char input[INPUT_CAP+1];
 static uint16_t input_len, cursor;
@@ -134,7 +162,7 @@ static message_t *add_message(bool user,const char *text) {
         count--;
     }
     message_t *m=&messages[count++];
-    m->user=user; m->len=(uint16_t)strlen(text);
+    m->id=0;m->photo=false;m->user=user; m->len=(uint16_t)strlen(text);
     if(m->len>MSG_CAP) m->len=MSG_CAP;
     memcpy(m->body,text,m->len); m->body[m->len]=0;
     measure(m); clamp_scroll(); dirty=true;
@@ -143,7 +171,16 @@ static message_t *add_message(bool user,const char *text) {
 static void append_reply(const uint8_t *data,uint16_t n) {
     if(!count || messages[count-1].user) return;
     message_t *m=&messages[count-1];
-    if(n>MSG_CAP-m->len) n=MSG_CAP-m->len;
+    if(n>MSG_CAP-m->len) {
+        if(modern&&job==JOB_CHAT) {
+            uint16_t room=MSG_CAP-m->len;
+            if(room) append_reply(data,room);
+            add_message(false,"");
+            append_reply(data+room,n-room);
+            return;
+        }
+        n=MSG_CAP-m->len;
+    }
     for(uint16_t i=0;i<n;i++) {
         uint8_t c=data[i];
         m->body[m->len++]=(c=='\n'||(c>=32&&c<=126))?(char)c:'?';
@@ -199,6 +236,7 @@ static void draw_chat(void) {
         int x=m->user?308-w:9;
         if(y+m->height>CHAT_TOP && y<CHAT_BOTTOM) {
             rounded(x,y,w,m->height,m->user?COLOR_USER:COLOR_AI);
+            if(selecting&&selected_message==i) outline(x,y,w,m->height,COLOR_FOCUS);
             uint16_t pos=0; int ly=y+6;
             if(!m->len && !m->user && job==JOB_CHAT) {
                 text_at("...",x+9,ly,COLOR_WHITE);
@@ -214,7 +252,10 @@ static void draw_chat(void) {
         y+=m->height+7;
     }
     gfx_SetClipRegion(0,0,320,240);
-    header("Pi84");
+    if(modern) {
+        char h[39]; snprintf(h,sizeof h,"%s / %s",prefs.model==0?"GPT-OSS":prefs.model==1?"Qwen":"Custom",effort_names[prefs.effort]);
+        header(h);
+    } else header("Pi84");
     int max=max_scroll();
     if(max>0) {
         rect(316,CHAT_TOP+2,2,CHAT_H-4,COLOR_INPUT);
@@ -224,14 +265,16 @@ static void draw_chat(void) {
     rect(0,CHAT_BOTTOM,320,30,COLOR_BAR);
     rounded(5,215,30,20,COLOR_INPUT);
     if(selection==0) outline(5,214,30,22,COLOR_FOCUS);
-    camera_icon(12,218,COLOR_WHITE);
+    camera_icon(12,218,modern&&prefs.model!=1?COLOR_MUTED:COLOR_WHITE);
     rounded(40,215,275,20,COLOR_INPUT);
     if(selection==1) outline(40,214,275,22,COLOR_FOCUS);
-    const char *label=job==JOB_CAPTURE?"Capturing photo...":
+    const char *label=selecting?"ENTER edit  RIGHT view photo":
+        job==JOB_PAGE?"Loading saved chat...":
+        job==JOB_CAPTURE?"Capturing photo...":
         job==JOB_CHAT?"Receiving reply... CLEAR: stop":
         job==JOB_UPDATE?"Checking / receiving update...":
         job==JOB_OTHER?"Working...":
-        notice[0]?notice:photo_attached?"Photo attached - type message":
+        notice[0]?notice:modern&&page_num>0?"Older page - DOWN for newer":selection==0&&modern&&prefs.model!=1?"Camera only with Qwen":photo_attached?"Photo attached - type message":
         !pi_seen?"Waiting for Pi...":!ai_ready?"MODE: connection / setup":"Type a message...";
     // Fit the status in the input field without letting it overwrite the border.
     char clipped[112]; size_t i=0; unsigned int width=0;
@@ -252,6 +295,12 @@ static void draw_preview(void) {
     preview_image.width=PW; preview_image.height=PH;
     gfx_Sprite_NoClip((gfx_sprite_t *)&preview_image,80,38);
     outline(79,37,PW+2,PH+2,COLOR_MUTED);
+    if(saved_photo_view) {
+        text_at("Saved photo - local preview",77,170,COLOR_MUTED);
+        rect(0,CHAT_BOTTOM,320,30,COLOR_BAR);
+        footer_button(5,310,"CLEAR: back to chat",true);
+        return;
+    }
     text_at("Preview only - full image sent",74,170,COLOR_MUTED);
     text_at("LEFT/RIGHT then ENTER",92,186,COLOR_MUTED);
     rect(0,CHAT_BOTTOM,320,30,COLOR_BAR);
@@ -259,8 +308,9 @@ static void draw_preview(void) {
     footer_button(110,100,"Accept",preview_select==1);
     footer_button(215,100,"Cancel",preview_select==2);
 }
+static void wrap_at(const char *,int,int,int,uint8_t,uint8_t);
 static void draw_edit(void) {
-    header(photo_attached?"Photo message":"New message");
+    header(rename_id?"Rename conversation":edit_id?"Edit and resend":photo_attached?"Photo message":"New message");
     rounded(7,34,306,145,COLOR_AI);
     uint16_t pos=0, lines=0, caret_line=0;
     int caret_x=0;
@@ -285,21 +335,161 @@ static void draw_edit(void) {
     const char *mode=symbol_mode?"Symbols (2nd)":typing_mode==0?"abc":typing_mode==1?"ABC":"123";
     text_at(mode,10,186,COLOR_FOCUS);
     text_at("ALPHA: abc/ABC/123  2nd: symbols",68,186,COLOR_MUTED);
-    char size[22]; snprintf(size,sizeof size,"%u/%u",(unsigned)input_len,INPUT_CAP);
+    char size[22]; snprintf(size,sizeof size,"%u/%u",(unsigned)input_len,rename_id?40:INPUT_CAP);
     text_at(size,10,201,COLOR_MUTED);
-    text_at("DEL: erase   CLEAR: cancel",92,201,COLOR_MUTED);
+    if(notice[0])wrap_at(notice,75,201,236,COLOR_WARN,1);else text_at("DEL: erase   CLEAR: cancel",92,201,COLOR_MUTED);
     rect(0,CHAT_BOTTOM,320,30,COLOR_BAR);
-    footer_button(5,310,photo_attached?"ENTER: send photo + message":"ENTER: send message",true);
+    footer_button(5,310,rename_id?"ENTER: save name":edit_id?"ENTER: resend as new branch":photo_attached?"ENTER: send photo + message":"ENTER: send message",true);
 }
-static const char *menu_items[]={"Connection information","Start Wi-Fi / API setup","New conversation","Check calculator update","Exit Pi84"};
+static const char *menu_items[]={"Connection information","Start Wi-Fi / API setup","Saved conversations","AI settings","Token limit","Token / rate usage","New conversation","Check calculator update","Exit Pi84"};
+#define MENU_COUNT 9
 static void draw_menu(void) {
     header("Settings");
-    for(uint8_t i=0;i<5;i++) {
-        int y=33+i*33; rounded(10,y,300,28,COLOR_AI);
-        if(menu_select==i) outline(10,y,300,28,COLOR_FOCUS);
-        text_at(menu_items[i],21,y+11,COLOR_WHITE);
+    if(menu_select<menu_top)menu_top=menu_select;
+    if(menu_select>=menu_top+6)menu_top=menu_select-5;
+    for(uint8_t j=0;j<6&&menu_top+j<MENU_COUNT;j++) {
+        uint8_t i=menu_top+j;
+        int y=32+j*28; rounded(10,y,300,25,COLOR_AI);
+        if(menu_select==i) outline(10,y,300,25,COLOR_FOCUS);
+        text_at(menu_items[i],21,y+9,(modern||i<2||i>5)?COLOR_WHITE:COLOR_MUTED);
     }
-    text_at("UP/DOWN  ENTER  CLEAR: back",73,224,COLOR_MUTED);
+    if(notice[0])wrap_at(notice,12,203,296,COLOR_WARN,1);
+    text_at("UP/DOWN  ENTER  CLEAR: back",70,224,COLOR_MUTED);
+}
+static void wrap_at(const char *text,int x,int y,int width,uint8_t col,uint8_t lines) {
+    uint16_t pos=0,len=(uint16_t)strlen(text);
+    while(pos<len&&lines--) {
+        line_t line=text_line(text,len,pos,width,char_width);
+        draw_line(text,line,x,y,col);
+        pos=line.next;y+=11;
+    }
+}
+static void draw_pref(void) {
+    header("AI settings");
+    const char *labels[]={"Model","Reasoning effort","Response length","Max generated tokens"};
+    const char *values[]={model_names[draft.model],effort_names[draft.effort],length_names[draft.length],NULL};
+    char value[16];snprintf(value,sizeof value,"%u",(unsigned)draft.limit);values[3]=value;
+    for(uint8_t i=0;i<4;i++) {
+        int y=31+i*27;
+        rounded(8,y,304,24,COLOR_AI);
+        if(pref_row==i)outline(8,y,304,24,COLOR_FOCUS);
+        text_at(labels[i],16,y+8,COLOR_MUTED);
+        text_at(values[i],300-(int)gfx_GetStringWidth(values[i]),y+8,COLOR_WHITE);
+    }
+    uint8_t idx=0;
+    for(uint8_t j=0;j<6;j++)if(token_steps[j]==draft.limit)idx=j;
+    if(pref_row==1||pref_row==3) {
+        uint8_t a=pref_row==1?draft.effort:idx,b=pref_row==1?3:5;
+        rect(16,145,288,4,COLOR_INPUT);
+        rect(16,145,(288*a)/b,4,COLOR_FOCUS);
+        for(uint8_t j=0;j<=b;j++)rect(16+(286*j)/b,143,2,8,COLOR_MUTED);
+    }
+    const char *description="";
+    if(pref_row==0)description=draft.model==0?"GPT-OSS is text only. Camera disabled. Qwen supports text and images.":
+        draft.model==1?"Qwen supports photos, live preview and text. Images cost extra input tokens.":"Custom model from portal. Select GPT or Qwen to edit.";
+    if(pref_row==1)description=draft.effort==0?"No reasoning. Fastest replies, best for simple questions.":
+        draft.effort==1?"Low: quick results; fewer reasoning tokens, saves free plan usage.":
+        draft.effort==2?"Medium: balances speed, depth and token usage.":
+        "High: more thorough reasoning, more tokens; may hit rate limits faster.";
+    if(pref_row==2)description="Answer length is separate from reasoning effort. Token cap still applies.";
+    if(pref_row==3)description=draft.limit>2048?"High usage! 1 token ~4 chars / 0.75 words. Reasoning shares this cap; free plan 8K/min.":
+        "1 token ~4 English chars or 0.75 words. Input/history count separately; reasoning shares this cap.";
+    wrap_at(description,13,157,294,draft.limit>2048&&pref_row==3?COLOR_WARN:COLOR_WHITE,4);
+    if(notice[0])wrap_at(notice,13,201,294,COLOR_WARN,1);
+    else if(pref_row==3){char approx[42];snprintf(approx,sizeof approx,"~%u words if all visible output",(unsigned)(draft.limit*3/4));text_at(approx,13,201,COLOR_MUTED);}
+    text_at("LEFT/RIGHT  ENTER save  2nd reset",38,220,COLOR_MUTED);
+    text_at("CLEAR back",128,232,COLOR_MUTED);
+}
+static void draw_token(void) {
+    header("Token limit");
+    text_at("Maximum generated tokens per request",13,36,COLOR_MUTED);
+    char value[32];snprintf(value,sizeof value,"%u tokens",(unsigned)draft.limit);
+    gfx_SetTextScale(2,2);text_at(value,16,56,COLOR_FOCUS);gfx_SetTextScale(1,1);
+    uint8_t i=0;
+    for(uint8_t j=0;j<6;j++)if(token_steps[j]==draft.limit)i=j;
+    rect(18,88,284,5,COLOR_INPUT);rect(18,88,284*i/5,5,COLOR_FOCUS);
+    for(uint8_t j=0;j<6;j++)rect(18+282*j/5,86,2,9,COLOR_MUTED);
+    text_at("512",18,100,COLOR_MUTED);text_at("4096",270,100,COLOR_MUTED);
+    snprintf(value,sizeof value,"~%u English words max",(unsigned)(draft.limit*3/4));text_at(value,14,119,COLOR_WHITE);
+    wrap_at("1 token ~4 characters or 0.75 words. Reasoning shares this limit. Input/history/images are counted separately.",14,135,292,COLOR_WHITE,4);
+    wrap_at(draft.limit>2048?"High usage: may reach free plan rate limits quickly.":draft.limit<=1024?"Recommended for quick free-plan use.":"Balanced: more space for answers.",14,182,292,draft.limit>2048?COLOR_WARN:COLOR_GOOD,2);
+    if(notice[0])wrap_at(notice,14,207,292,COLOR_WARN,1);
+    text_at("LEFT/RIGHT  ENTER save  CLEAR back",20,224,COLOR_MUTED);
+}
+static void draw_list(void) {
+    header("Saved conversations");
+    rounded(8,30,304,22,COLOR_AI);
+    if(list_select==0)outline(8,30,304,22,COLOR_FOCUS);
+    text_at("+ New conversation",16,37,COLOR_FOCUS);
+    for(uint8_t i=0;i<list_count;i++) {
+        int y=55+i*25;
+        rounded(8,y,304,23,COLOR_AI);
+        if(list_select==i+1)outline(8,y,304,23,COLOR_FOCUS);
+        char title[41];uint8_t n=0;unsigned w=0;
+        while(chat_rows[i].title[n]&&n<40&&w+char_width(chat_rows[i].title[n])<223){w+=char_width(chat_rows[i].title[n]);title[n]=chat_rows[i].title[n];n++;}
+        title[n]=0;text_at(title,16,y+7,COLOR_WHITE);
+        char cnt[24];snprintf(cnt,sizeof cnt,"%lu",(unsigned long)chat_rows[i].count);
+        text_at(cnt,300-(int)gfx_GetStringWidth(cnt),y+7,COLOR_MUTED);
+    }
+    if(confirm_delete) {
+        rect(6,193,308,45,COLOR_BAR);
+        text_at("Delete selected conversation?",24,201,COLOR_WARN);
+        text_at("ENTER confirm   CLEAR cancel",25,219,COLOR_WHITE);
+    } else {
+        char page[35];snprintf(page,sizeof page,"Page %u %s",(unsigned)list_page+1,list_more?">":"");
+        if(notice[0])wrap_at(notice,10,208,300,COLOR_WARN,1);
+        else text_at(page,10,208,COLOR_MUTED);
+        text_at("ENTER open  2nd rename  DEL delete",13,221,COLOR_MUTED);
+        text_at("LEFT/RIGHT page   CLEAR back",36,232,COLOR_MUTED);
+    }
+}
+static uint32_t retry_left(void) {
+    uint32_t seconds=(uint32_t)(clock()-usage_time)/CLOCKS_PER_SEC;
+    return retry_seconds>seconds?retry_seconds-seconds:0;
+}
+static void draw_usage(void) {
+    header("API usage");
+    if(!usage_loaded)text_at("Waiting for usage data...",15,41,COLOR_MUTED);
+    else {
+        const char *labels[]={"Requests / minute","Tokens / minute","Requests / 24 hours","Tokens / 24 hours"};
+        const uint32_t limits[]={10,8000,100,200000};
+        char line[60];
+        text_at("Local rolling usage / free plan guide",12,31,COLOR_MUTED);
+        for(uint8_t i=0;i<4;i++){
+            int y=45+i*30;
+            text_at(labels[i],12,y,COLOR_WHITE);
+            snprintf(line,sizeof line,"%lu / %lu",(unsigned long)usage_values[i],(unsigned long)limits[i]);
+            text_at(line,307-(int)gfx_GetStringWidth(line),y,COLOR_MUTED);
+            rect(12,y+13,296,5,COLOR_INPUT);
+            uint32_t use=usage_values[i]>limits[i]?limits[i]:usage_values[i];
+            rect(12,y+13,(int)(296UL*use/limits[i]),5,use>=limits[i]?COLOR_WARN:COLOR_FOCUS);
+        }
+        snprintf(line,sizeof line,"Last: %lu in + %lu out %s",(unsigned long)usage_values[4],(unsigned long)usage_values[5],usage_flags&1?"":"~");
+        text_at(line,12,168,COLOR_WHITE);
+        text_at(usage_flags&2?"Reported totals (local device only)":"~ Estimated tokens; local device only",12,181,COLOR_MUTED);
+        if(retry_left()){snprintf(line,sizeof line,"Rate limit: retry in %lus",(unsigned long)retry_left());text_at(line,12,196,COLOR_WARN);}
+        else text_at("Actual account limits may differ.",12,196,COLOR_MUTED);
+    }
+    text_at("ENTER refresh    CLEAR back",60,224,COLOR_MUTED);
+}
+static void draw_live(void) {
+    if(live_valid&&live_zoom) {
+        preview_image.width=PW;preview_image.height=PH;
+        gfx_ScaledSprite_NoClip((gfx_sprite_t*)&preview_image,0,0,2,2);
+        rect(0,0,320,15,COLOR_BAR);text_at("LIVE  LEFT/RIGHT: fit / fill",6,4,COLOR_WHITE);
+        rect(0,222,320,18,COLOR_BAR);text_at(live_shutter?"Capturing...":"ENTER capture   CLEAR close",9,227,COLOR_WHITE);
+        return;
+    }
+    header("Live viewfinder");
+    if(live_valid) {
+        preview_image.width=PW;preview_image.height=PH;
+        gfx_Sprite_NoClip((gfx_sprite_t*)&preview_image,80,38);
+        outline(79,37,PW+2,PH+2,COLOR_MUTED);
+    } else text_at("Starting camera...",101,94,COLOR_MUTED);
+    text_at("ENTER: take high resolution photo",50,170,COLOR_WHITE);
+    text_at("LEFT/RIGHT: fit / fill",90,187,COLOR_MUTED);
+    text_at("CLEAR: close camera",100,200,COLOR_MUTED);
+    if(live_shutter)text_at("Capturing...",122,211,COLOR_FOCUS);
 }
 static void draw_info(void) {
     header("Connection");
@@ -322,6 +512,11 @@ static void draw(void) {
         case SCREEN_PREVIEW:draw_preview();break;
         case SCREEN_MENU:draw_menu();break;
         case SCREEN_INFO:draw_info();break;
+        case SCREEN_PREF:draw_pref();break;
+        case SCREEN_LIST:draw_list();break;
+        case SCREEN_USAGE:draw_usage();break;
+        case SCREEN_LIVE:draw_live();break;
+        case SCREEN_TOKEN:draw_token();break;
     }
     gfx_SwapDraw();
     dirty=false;last_draw=clock();
@@ -338,8 +533,31 @@ static bool begin(uint8_t kind,const void *bytes,uint16_t len,job_t type) {
     if(job!=JOB_NONE) { note("Wait for current request");return false; }
     uint16_t id=next_id();
     if(!queue_packet(kind,id,bytes,len)) { note("USB busy - try again");return false; }
-    active_id=id;job=type;last_progress=clock();notice[0]=0;dirty=true;
+    active_id=id;job=type;if(type==JOB_CAPTURE||type==JOB_LIVE)preview_started=false;last_progress=clock();notice[0]=0;dirty=true;
     return true;
+}
+static bool go_page(uint16_t page) {
+    uint8_t data[2]={(uint8_t)page,(uint8_t)(page>>8)};
+    if(!begin(P_CHAT_PAGE,data,2,JOB_PAGE))return false;
+    page_newer=page<page_num;selecting=false;screen=SCREEN_CHAT;return true;
+}
+static bool go_list(uint16_t page) {
+    uint8_t data[2]={(uint8_t)page,(uint8_t)(page>>8)};
+    if(!begin(P_CHAT_LIST,data,2,JOB_LIST))return false;
+    screen=SCREEN_LIST;list_count=0;list_select=0;confirm_delete=false;
+    return true;
+}
+static void put32(uint8_t *b,uint32_t v){for(uint8_t i=0;i<4;i++)b[i]=(uint8_t)(v>>(8*i));}
+static bool open_chat(uint32_t chat) {
+    uint8_t data[4];put32(data,chat);
+    if(!begin(P_CHAT_OPEN,data,4,JOB_PAGE))return false;
+    page_newer=false;selecting=false;photo_attached=false;screen=SCREEN_CHAT;return true;
+}
+static void save_pref(void) {
+    if(draft.model>1){note("Select GPT or Qwen first");return;}
+    if(photo_attached&&draft.model!=1){note("Discard photo before switching");return;}
+    uint8_t b[5]={draft.model,draft.effort,(uint8_t)draft.limit,(uint8_t)(draft.limit>>8),draft.length};
+    begin(P_PREF_SET,b,5,JOB_PREF);
 }
 static void abort_update(void) {
     if(update_handle){ti_Close(update_handle);update_handle=0;ti_DeleteVar(slot_program(INACTIVE_SLOT),OS_TYPE_PROT_PRGM);}
@@ -357,18 +575,21 @@ static void job_failure(const char *why) {
             append_reply((const uint8_t*)"\n",1);
         append_reply((const uint8_t*)why,(uint16_t)strlen(why));
     }
+    if(job==JOB_PAGE)page_ready=true;
+    saved_photo_view=false;
     job=JOB_NONE;active_id=0;preview_started=false;preview_received=0;
-    if(screen==SCREEN_PREVIEW) screen=SCREEN_CHAT;
+    page_receiving=false;incoming_len=0;
+    if(screen==SCREEN_PREVIEW||screen==SCREEN_LIVE) {screen=SCREEN_CHAT;live_valid=false;live_exit=live_shutter=false;}
     note(why);
 }
 static void disconnected(void) {
     if(usb_open) { usb_open=false;srl_Close(&serial_device); }
     if(pending_device) { usb_UnrefDevice(pending_device);pending_device=NULL; }
-    parser.used=tx_len=tx_pos=0; pi_seen=false;ai_ready=false;photo_attached=false;update_checked=false;
+    parser.used=tx_len=tx_pos=0; modern=page_ready=reload_page=false;usage_loaded=false;live_valid=live_exit=live_shutter=false;selecting=false;pi_seen=false;ai_ready=false;photo_attached=false;update_checked=false;
     setup_ssid[0]=setup_password[0]=0;
     strcpy(status,"NO USB");strcpy(detail,"Waiting for Pi");
     if(job!=JOB_NONE) job_failure("USB disconnected");
-    if(screen==SCREEN_PREVIEW) screen=SCREEN_CHAT;
+    if(screen==SCREEN_PREVIEW||screen==SCREEN_LIVE) screen=SCREEN_CHAT;
     dirty=true;
 }
 static usb_error_t usb_event(usb_event_t e,void *data,usb_callback_data_t *cb) {
@@ -408,6 +629,22 @@ static void status_packet(const uint8_t *data,uint16_t n) {
 }
 static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
     if(kind==P_STATUS && id==0) { status_packet(data,n);return; }
+    if(kind==P_PREF_STATE&&n==5&&(id==0||id==active_id)) {
+        uint16_t limit=(uint16_t)(data[2]|((uint16_t)data[3]<<8));
+        bool valid=false;for(uint8_t i=0;i<6;i++)if(token_steps[i]==limit)valid=true;
+        if(data[0]<=2&&data[1]<=3&&data[4]<=2&&valid) {
+            bool changed=!modern||prefs.model!=data[0]||prefs.effort!=data[1]||prefs.limit!=limit||prefs.length!=data[4];
+            if(prefs.model!=data[0])usage_loaded=false;
+            modern=true;prefs=(preference_t){data[0],data[1],data[4],limit};
+            if(changed)dirty=true;
+            if(prefs.model!=1&&selection==0)selection=1;
+        }
+        return;
+    }
+    if(kind==P_USAGE_STATE&&n==29&&(id==0||id==active_id)) {
+        for(uint8_t i=0;i<6;i++)usage_values[i]=read32(data+4*i);
+        usage_flags=data[24];retry_seconds=read32(data+25);usage_time=clock();usage_loaded=true;dirty=true;return;
+    }
     if(!active_id||id!=active_id) return;
     last_progress=clock();
     if(kind==P_ERROR) {
@@ -449,17 +686,45 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
         }
         return;
     }
+    if(kind==P_LIST_BEGIN&&job==JOB_LIST&&n==3) {
+        list_page=(uint16_t)(data[0]|((uint16_t)data[1]<<8));list_more=data[2]!=0;list_count=0;dirty=true;return;
+    }
+    if(kind==P_LIST_ROW&&job==JOB_LIST&&n>=8&&list_count<6) {
+        chat_rows[list_count].id=read32(data);chat_rows[list_count].count=read32(data+4);
+        copy_ascii(chat_rows[list_count].title,sizeof chat_rows[list_count].title,data+8,n-8);
+        list_count++;dirty=true;return;
+    }
+    if(kind==P_PAGE_BEGIN&&job==JOB_PAGE&&n==7) {
+        chat_id=read32(data);page_num=(uint16_t)(data[4]|((uint16_t)data[5]<<8));page_more=data[6]!=0;
+        count=0;scroll=0;follow=!page_newer;page_newer=false;selecting=false;page_receiving=true;incoming_len=0;dirty=true;return;
+    }
+    if(kind==P_CHAT_TITLE&&job==JOB_PAGE) {copy_ascii(chat_title,sizeof chat_title,data,n);return;}
+    if(kind==P_MESSAGE_BEGIN&&job==JOB_PAGE&&page_receiving&&n==6) {
+        incoming_id=read32(data);incoming_user=data[4]==0;incoming_photo=data[5]!=0;incoming_len=0;incoming_text[0]=0;return;
+    }
+    if(kind==P_MESSAGE_DATA&&job==JOB_PAGE&&page_receiving) {
+        if(n>MSG_CAP-incoming_len)n=MSG_CAP-incoming_len;
+        for(uint16_t i=0;i<n;i++)incoming_text[incoming_len++]=(data[i]=='\n'||(data[i]>=32&&data[i]<=126))?data[i]:'?';
+        incoming_text[incoming_len]=0;return;
+    }
+    if(kind==P_MESSAGE_END&&job==JOB_PAGE&&page_receiving) {
+        message_t *m=add_message(incoming_user,incoming_text);m->id=incoming_id;m->photo=incoming_photo;
+        incoming_len=0;incoming_text[0]=0;return;
+    }
     if(kind==P_CHUNK && job==JOB_CHAT) append_reply(data,n);
     else if(kind==P_DONE && job!=JOB_CAPTURE) {
+        if(job==JOB_PREF) {draft=prefs;note(prefs.model==0?"Saved. Camera disabled.":"Settings saved");}
+        if(job==JOB_PAGE) {page_ready=true;page_receiving=false;reload_page=false;photo_attached=false;clamp_scroll();}
         if(job==JOB_CHAT) {
+            if(modern){reload_page=true;page_newer=false;}
             photo_attached=false;
             if(count&&!messages[count-1].len) append_reply((const uint8_t*)"No text returned.",(uint16_t)strlen("No text returned."));
         }
         job=JOB_NONE;active_id=0;dirty=true;
-    } else if(kind==P_PREVIEW_BEGIN && job==JOB_CAPTURE) {
+    } else if(kind==P_PREVIEW_BEGIN && (job==JOB_CAPTURE||job==JOB_LIVE)) {
         preview_received=0;
         preview_started=n==2&&data[0]==PW&&data[1]==PH;
-    } else if(kind==P_PREVIEW_DATA && job==JOB_CAPTURE && preview_started) {
+    } else if(kind==P_PREVIEW_DATA && (job==JOB_CAPTURE||job==JOB_LIVE) && preview_started) {
         if(n<2) {preview_started=false;return;}
         uint16_t offset=(uint16_t)(data[0]|((uint16_t)data[1]<<8));
         if(offset!=preview_received||n-2>sizeof preview-preview_received) {preview_started=false;return;}
@@ -468,6 +733,9 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
     } else if(kind==P_PREVIEW_END && job==JOB_CAPTURE) {
         if(!preview_started||preview_received!=sizeof preview) {job_failure("Incomplete photo preview");return;}
         job=JOB_NONE;active_id=0;preview_select=1;screen=SCREEN_PREVIEW;dirty=true;
+    } else if(kind==P_LIVE_END&&job==JOB_LIVE) {
+        if(!preview_started||preview_received!=sizeof preview){job_failure("Incomplete live frame");return;}
+        job=JOB_NONE;active_id=0;live_valid=true;dirty=true;
     }
 }
 static void service_usb(void) {
@@ -491,13 +759,25 @@ static void service_usb(void) {
         parser_feed(&parser,rx_buf,(size_t)bytes,packet);
     }
     if(pi_seen && elapsed(last_status,9000)) {
-        pi_seen=ai_ready=false;photo_attached=false;update_checked=false;
-        if(screen==SCREEN_PREVIEW) screen=SCREEN_CHAT;
+        pi_seen=ai_ready=false;photo_attached=false;update_checked=false;modern=page_ready=false;
+        if(screen==SCREEN_PREVIEW||screen==SCREEN_LIVE) screen=SCREEN_CHAT;
         strcpy(status,"NO PI");
         if(job!=JOB_NONE) job_failure("Pi stopped responding");
         dirty=true;
     }
     if(pi_seen&&!update_checked&&job==JOB_NONE&&screen==SCREEN_CHAT&&!photo_attached&&tx_pos==tx_len&&(!last_update_check||elapsed(last_update_check,15000))) check_update();
+    if(modern&&pi_seen&&job==JOB_NONE&&tx_pos==tx_len) {
+        if(screen==SCREEN_LIVE) {
+            if(live_exit) {if(begin(P_LIVE_STOP,NULL,0,JOB_OTHER)){screen=SCREEN_CHAT;live_exit=live_shutter=false;}}
+            else if(live_shutter) {if(begin(P_CAPTURE,NULL,0,JOB_CAPTURE)){screen=SCREEN_LIVE;live_shutter=false;}}
+            else if(elapsed(last_live,66)) {if(begin(P_LIVE_FRAME,NULL,0,JOB_LIVE))last_live=clock();}
+        } else if((screen==SCREEN_CHAT||!page_ready)&&!photo_attached&&!selecting&&(!page_ready||reload_page)) {
+            if(begin(P_CHAT_CURRENT,NULL,0,JOB_PAGE))reload_page=false;
+        } else if(screen==SCREEN_LIST&&list_refresh) {
+            if(go_list(list_page))list_refresh=false;
+        }
+    }
+    if(screen==SCREEN_USAGE&&elapsed(last_draw,1000))dirty=true;
     if(elapsed(last_hello,2000) && tx_pos==tx_len) {
         if(queue_packet(P_HELLO,0,"PI84/1",6)) last_hello=clock();
     }
@@ -508,31 +788,61 @@ static void service_usb(void) {
 }
 typedef struct {kb_lkey_t key;char alpha;char number;char symbol;} keymap_t;
 static const keymap_t keys[]={
- {kb_KeyMath,'a',0,'['},{kb_KeyApps,'b',0,']'},{kb_KeyPrgm,'c',0,'{'},{kb_KeyVars,'d',0,'}'},
- {kb_KeyRecip,'e',0,'<'},{kb_KeySin,'f',0,'>'},{kb_KeyCos,'g',0,'='},{kb_KeyTan,'h',0,'!'},
- {kb_KeyPower,'i','^','?'},{kb_KeySquare,'j',0,':'},{kb_KeyComma,'k',',',';'},{kb_KeyLParen,'l','(','('},
- {kb_KeyRParen,'m',')',')'},{kb_KeyDiv,'n','/','/'},{kb_KeyLog,'o',0,'@'},{kb_Key7,'p','7','7'},
- {kb_Key8,'q','8','8'},{kb_Key9,'r','9','9'},{kb_KeyMul,'s','*','*'},{kb_KeyLn,'t',0,'#'},
- {kb_Key4,'u','4','4'},{kb_Key5,'v','5','5'},{kb_Key6,'w','6','6'},{kb_KeySub,'x','-','-'},
- {kb_KeySto,'y',0,'_'},{kb_Key1,'z','1','1'},{kb_Key2,0,'2','2'},{kb_Key3,0,'3','3'},
+ {kb_KeyMath,'a',0,'['},{kb_KeyApps,'b',0,']'},{kb_KeyPrgm,'c',0,'{'},{kb_KeyVars,0,0,'}'},
+ {kb_KeyRecip,'d',0,'<'},{kb_KeySin,'e',0,'>'},{kb_KeyCos,'f',0,'='},{kb_KeyTan,'g',0,'!'},
+ {kb_KeyPower,'h','^','?'},{kb_KeySquare,'i',0,':'},{kb_KeyComma,'j',',',';'},{kb_KeyLParen,'k','(','('},
+ {kb_KeyRParen,'l',')',')'},{kb_KeyDiv,'m','/','/'},{kb_KeyLog,'n',0,'@'},{kb_Key7,'o','7','7'},
+ {kb_Key8,'p','8','8'},{kb_Key9,'q','9','9'},{kb_KeyMul,'r','*','*'},{kb_KeyLn,'s',0,'#'},
+ {kb_Key4,'t','4','4'},{kb_Key5,'u','5','5'},{kb_Key6,'v','6','6'},{kb_KeySub,'w','-','-'},
+ {kb_KeySto,'x',0,'_'},{kb_Key1,'y','1','1'},{kb_Key2,'z','2','2'},{kb_Key3,0,'3','3'},
  {kb_KeyAdd,0,'+','+'},{kb_Key0,' ','0',' '},{kb_KeyDecPnt,':','.', '.'},{kb_KeyChs,'?', '-', '\''}
 };
 static void reset_input(void) {input_len=cursor=0;input[0]=0;typing_mode=0;symbol_mode=false;}
-static void open_edit(void) {reset_input();screen=SCREEN_EDIT;dirty=true;}
+static void open_edit(void) {reset_input();edit_id=rename_id=0;edit_photo=false;screen=SCREEN_EDIT;dirty=true;}
 static void insert_char(char c) {
-    if(!c||input_len>=INPUT_CAP) return;
+    if(!c||input_len>=(rename_id?40:INPUT_CAP)) return;
     memmove(input+cursor+1,input+cursor,input_len-cursor+1);
     input[cursor++]=c;input_len++;dirty=true;
 }
 static void send_input(void) {
-    if(!input_len&&!photo_attached) return;
-    if(!ai_ready){note("AI offline - open setup");screen=SCREEN_CHAT;return;}
-    if(!begin(photo_attached?P_IMAGE_CHAT:P_CHAT,input,input_len,JOB_CHAT)) {screen=SCREEN_CHAT;return;}
-    follow=true;
+    uint8_t data[INPUT_CAP+4];
+    if(rename_id) {
+        if(!input_len)return;
+        put32(data,rename_id);memcpy(data+4,input,input_len);
+        if(begin(P_CHAT_RENAME,data,input_len+4,JOB_OTHER)){rename_id=0;list_refresh=true;screen=SCREEN_LIST;}
+        return;
+    }
+    if(!input_len&&!photo_attached&&!edit_photo)return;
+    if(!ai_ready){note("AI offline - open setup");return;}
+    if(modern&&retry_left()&&usage_loaded){note("Rate limit - see usage page");return;}
+    if(edit_id) {
+        if(edit_photo&&prefs.model!=1){note("Photo requires Qwen");return;}
+        put32(data,edit_id);memcpy(data+4,input,input_len);
+        if(!begin(P_EDIT_CHAT,data,input_len+4,JOB_CHAT))return;
+        count=0;scroll=0;
+    } else if(!begin(photo_attached?P_IMAGE_CHAT:P_CHAT,input,input_len,JOB_CHAT))return;
+    follow=true;selecting=false;
     char bubble[INPUT_CAP+16];
-    snprintf(bubble,sizeof bubble,"%s%s",photo_attached?"[Photo] ":"",input);
+    snprintf(bubble,sizeof bubble,"%s%s",(photo_attached||edit_photo)?"[Photo] ":"",input);
     add_message(true,bubble);add_message(false,"");
-    reset_input();screen=SCREEN_CHAT;dirty=true;
+    edit_id=0;edit_photo=false;reset_input();screen=SCREEN_CHAT;dirty=true;
+}
+static void choose_message(void) {
+    if(selected_message>=count||!messages[selected_message].user||!messages[selected_message].id){note("Select a saved user message");return;}
+    message_t *m=&messages[selected_message];
+    if(m->photo&&prefs.model!=1){note("Photo requires Qwen model");return;}
+    open_edit();edit_id=m->id;edit_photo=m->photo;selecting=false;
+    const char *t=m->body;
+    if(m->photo&&!strncmp(t,"[Photo] ",8))t+=8;
+    snprintf(input,sizeof input,"%.*s",INPUT_CAP,t);input_len=cursor=(uint16_t)strlen(input);
+}
+static void scroll_selected(void) {
+    int y=7;
+    for(uint8_t i=0;i<selected_message;i++)y+=messages[i].height+7;
+    follow=false;
+    if(y<scroll)scroll=y;
+    else if(y+messages[selected_message].height>scroll+CHAT_H)scroll=y;
+    clamp_scroll();
 }
 static void drop_photo(void) {
     photo_attached=false;
@@ -542,54 +852,136 @@ static void press(kb_lkey_t key) {
     dirty=true;
     if(screen==SCREEN_CHAT) {
         notice[0]=0;
-        if(key==kb_KeyLeft) selection=0;
+        if(selecting) {
+            if(key==kb_KeyClear||key==kb_Key2nd){selecting=false;return;}
+            if(key==kb_KeyUp&&selected_message)selected_message--;
+            else if(key==kb_KeyDown&&selected_message+1<count)selected_message++;
+            else if(key==kb_KeyEnter&&job==JOB_NONE){choose_message();return;}
+            else if(key==kb_KeyRight&&job==JOB_NONE&&selected_message<count&&messages[selected_message].photo){
+                uint8_t b[4];put32(b,messages[selected_message].id);
+                if(begin(P_SAVED_PHOTO,b,4,JOB_CAPTURE)){saved_photo_view=true;selecting=false;}
+                return;
+            }
+            scroll_selected();return;
+        }
+        if(key==kb_Key2nd&&modern&&count&&job==JOB_NONE){selecting=true;selected_message=count-1;scroll_selected();}
+        else if(key==kb_KeyLeft) selection=0;
         else if(key==kb_KeyRight) selection=1;
-        else if(key==kb_KeyUp) {follow=false;scroll-=28;clamp_scroll();}
-        else if(key==kb_KeyDown) {scroll+=28;clamp_scroll();follow=scroll>=max_scroll();}
-        else if(key==kb_KeyMode) {screen=SCREEN_MENU;menu_select=0;}
+        else if(key==kb_KeyUp) {
+            if(modern&&page_more&&scroll==0&&job==JOB_NONE&&page_num<65535)go_page(page_num+1);
+            else {follow=false;scroll-=28;clamp_scroll();}
+        } else if(key==kb_KeyDown) {
+            if(modern&&page_num>0&&scroll>=max_scroll()&&job==JOB_NONE)go_page(page_num-1);
+            else {scroll+=28;clamp_scroll();follow=scroll>=max_scroll();}
+        }
+        else if(key==kb_KeyMode&&job==JOB_NONE) {screen=SCREEN_MENU;menu_from_edit=false;menu_select=menu_top=0;}
         else if(key==kb_KeyClear) {
             if(job!=JOB_NONE) {
                 if(queue_packet(P_CANCEL,active_id,NULL,0)) job_failure("Cancelled");
                 else note("USB busy - press CLEAR again");
             } else if(photo_attached) drop_photo();
-            else {screen=SCREEN_MENU;menu_select=4;}
-        } else if(key==kb_KeyEnter && job==JOB_NONE) {
+            else {screen=SCREEN_MENU;menu_from_edit=false;menu_select=8;}
+        } else if(key==kb_KeyEnter&&job==JOB_NONE) {
             if(selection==0) {
-                if(!ai_ready) note("AI offline - MODE for setup");
-                else if(begin(P_CAPTURE,NULL,0,JOB_CAPTURE)) {photo_attached=false;preview_received=0;}
+                if(modern&&prefs.model!=1)note("Switch to Qwen for camera");
+                else if(!ai_ready) note("AI offline - MODE for setup");
+                else if(modern){saved_photo_view=false;photo_attached=false;screen=SCREEN_LIVE;live_valid=live_exit=live_shutter=false;last_live=clock()-CLOCKS_PER_SEC;}
+                else if(begin(P_CAPTURE,NULL,0,JOB_CAPTURE)){saved_photo_view=false;photo_attached=false;preview_received=0;}
             } else if(ai_ready) open_edit();
             else note("AI offline - MODE for setup");
         }
     } else if(screen==SCREEN_MENU) {
-        if(key==kb_KeyUp&&menu_select) menu_select--;
-        else if(key==kb_KeyDown&&menu_select<4) menu_select++;
-        else if(key==kb_KeyClear||key==kb_KeyMode) screen=SCREEN_CHAT;
-        else if(key==kb_KeyEnter) {
-            if(menu_select==0) screen=SCREEN_INFO;
-            else if(menu_select==1) {
-                if(begin(P_SETUP,NULL,0,JOB_OTHER)) {screen=SCREEN_INFO;note("Starting setup");}
-                else screen=SCREEN_CHAT;
-            } else if(menu_select==2) {
-                if(begin(P_NEW_CHAT,NULL,0,JOB_OTHER)) {
-                    count=0;scroll=0;follow=true;photo_attached=false;screen=SCREEN_CHAT;
-                } else screen=SCREEN_CHAT;
-            } else if(menu_select==3) {update_checked=false;last_update_check=0;screen=SCREEN_CHAT;}
-            else exiting=true;
+        if(key==kb_KeyUp&&menu_select)menu_select--;
+        else if(key==kb_KeyDown&&menu_select<MENU_COUNT-1)menu_select++;
+        else if(key==kb_KeyClear||key==kb_KeyMode){screen=menu_from_edit?SCREEN_EDIT:SCREEN_CHAT;menu_from_edit=false;}
+        else if(key==kb_KeyEnter&&job==JOB_NONE) {
+            if(menu_from_edit&&(menu_select<3||menu_select>5)){note("Close editor first");return;}
+            if(menu_select==0)screen=SCREEN_INFO;
+            else if(menu_select==1){if(begin(P_SETUP,NULL,0,JOB_OTHER)){screen=SCREEN_INFO;note("Starting setup");}}
+            else if(menu_select==2&&modern&&!photo_attached&&!menu_from_edit)go_list(0);
+            else if(menu_select==3&&modern){draft=prefs;pref_row=0;screen=SCREEN_PREF;}
+            else if(menu_select==4&&modern){draft=prefs;screen=SCREEN_TOKEN;}
+            else if(menu_select==5&&modern){usage_loaded=false;if(begin(P_USAGE_GET,NULL,0,JOB_USAGE))screen=SCREEN_USAGE;}
+            else if(menu_select==6) {
+                if(photo_attached||menu_from_edit){note("Close editor first");return;}
+                if(begin(P_NEW_CHAT,NULL,0,modern?JOB_PAGE:JOB_OTHER)){count=0;scroll=0;follow=true;screen=SCREEN_CHAT;menu_from_edit=false;}
+            } else if(menu_select==7){update_checked=false;last_update_check=0;screen=SCREEN_CHAT;}
+            else if(menu_select==8)exiting=true;
         }
-    } else if(screen==SCREEN_INFO) {
-        if(key==kb_KeyClear||key==kb_KeyMode||key==kb_KeyEnter) screen=SCREEN_CHAT;
-    } else if(screen==SCREEN_PREVIEW) {
-        if(key==kb_KeyLeft&&preview_select) preview_select--;
-        else if(key==kb_KeyRight&&preview_select<2) preview_select++;
-        else if(key==kb_KeyClear) {drop_photo();screen=SCREEN_CHAT;}
+    } else if(screen==SCREEN_PREF) {
+        if(job!=JOB_NONE)return;
+        notice[0]=0;
+        if(key==kb_KeyClear||key==kb_KeyMode)screen=SCREEN_MENU;
+        else if(key==kb_KeyUp&&pref_row)pref_row--;
+        else if(key==kb_KeyDown&&pref_row<3)pref_row++;
+        else if(key==kb_Key2nd)draft=(preference_t){0,1,1,1024};
+        else if(key==kb_KeyEnter)save_pref();
+        else if(key==kb_KeyLeft||key==kb_KeyRight) {
+            int d=key==kb_KeyRight?1:-1;
+            if(pref_row==0){draft.model=draft.model==0?1:0;if(draft.model==0&&draft.effort==0)draft.effort=1;}
+            else if(pref_row==1) {int v=draft.effort+d;int min=draft.model==1?0:1;if(v>=min&&v<=3)draft.effort=v;}
+            else if(pref_row==2){int v=draft.length+d;if(v>=0&&v<=2)draft.length=v;}
+            else {for(uint8_t i=0;i<6;i++)if(token_steps[i]==draft.limit){int v=i+d;if(v>=0&&v<6)draft.limit=token_steps[v];break;}}
+        }
+    } else if(screen==SCREEN_TOKEN) {
+        if(job!=JOB_NONE)return;
+        notice[0]=0;
+        if(key==kb_KeyClear||key==kb_KeyMode)screen=SCREEN_MENU;
+        else if(key==kb_KeyEnter)save_pref();
+        else if(key==kb_Key2nd)draft.limit=1024;
+        else if(key==kb_KeyLeft||key==kb_KeyRight){
+            int d=key==kb_KeyRight?1:-1;
+            for(uint8_t i=0;i<6;i++)if(token_steps[i]==draft.limit){int v=i+d;if(v>=0&&v<6)draft.limit=token_steps[v];break;}
+        }
+    } else if(screen==SCREEN_LIST) {
+        if(job!=JOB_NONE)return;
+        if(confirm_delete) {
+            if(key==kb_KeyClear)confirm_delete=false;
+            else if(key==kb_KeyEnter&&list_select&&list_select<=list_count) {
+                uint8_t b[4];put32(b,chat_rows[list_select-1].id);
+                if(begin(P_CHAT_DELETE,b,4,JOB_OTHER)){confirm_delete=false;list_refresh=true;list_page=0;page_ready=false;}
+            }
+            return;
+        }
+        if(key==kb_KeyUp&&list_select)list_select--;
+        else if(key==kb_KeyDown&&list_select<list_count)list_select++;
+        else if(key==kb_KeyLeft&&list_page)go_list(list_page-1);
+        else if(key==kb_KeyRight&&list_more&&list_page<65535)go_list(list_page+1);
+        else if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_CHAT;}
+        else if(key==kb_KeyDel&&list_select)confirm_delete=true;
+        else if(key==kb_Key2nd&&list_select){open_edit();rename_id=chat_rows[list_select-1].id;strcpy(input,chat_rows[list_select-1].title);cursor=input_len=strlen(input);}
         else if(key==kb_KeyEnter) {
-            if(preview_select==0) {if(begin(P_CAPTURE,NULL,0,JOB_CAPTURE)) screen=SCREEN_CHAT;}
-            else if(preview_select==1) {photo_attached=true;selection=1;open_edit();}
+            if(list_select)open_chat(chat_rows[list_select-1].id);
+            else if(begin(P_NEW_CHAT,NULL,0,JOB_PAGE)){screen=SCREEN_CHAT;page_ready=false;}
+        }
+    } else if(screen==SCREEN_USAGE) {
+        if(key==kb_KeyClear||key==kb_KeyMode)screen=SCREEN_MENU;
+        else if(key==kb_KeyEnter&&job==JOB_NONE)begin(P_USAGE_GET,NULL,0,JOB_USAGE);
+    } else if(screen==SCREEN_INFO) {
+        if(key==kb_KeyClear||key==kb_KeyMode||key==kb_KeyEnter)screen=SCREEN_CHAT;
+    } else if(screen==SCREEN_LIVE) {
+        if(key==kb_KeyClear){
+            if(job==JOB_CAPTURE&&queue_packet(P_CANCEL,active_id,NULL,0)){job_failure("Capture cancelled");}
+            else {live_exit=true;live_shutter=false;}
+        }
+        else if(key==kb_KeyEnter&&!live_exit&&!live_shutter&&job!=JOB_CAPTURE)live_shutter=true;
+        else if(key==kb_KeyLeft||key==kb_KeyRight)live_zoom=!live_zoom;
+    } else if(screen==SCREEN_PREVIEW) {
+        if(saved_photo_view){if(key==kb_KeyClear||key==kb_KeyEnter){saved_photo_view=false;screen=SCREEN_CHAT;}return;}
+        if(key==kb_KeyLeft&&preview_select)preview_select--;
+        else if(key==kb_KeyRight&&preview_select<2)preview_select++;
+        else if(key==kb_KeyClear){drop_photo();screen=SCREEN_CHAT;}
+        else if(key==kb_KeyEnter) {
+            if(preview_select==0){
+                if(modern){screen=SCREEN_LIVE;live_valid=live_exit=live_shutter=false;last_live=clock()-CLOCKS_PER_SEC;}
+                else if(begin(P_CAPTURE,NULL,0,JOB_CAPTURE))screen=SCREEN_CHAT;
+            } else if(preview_select==1){photo_attached=true;selection=1;open_edit();}
             else {drop_photo();screen=SCREEN_CHAT;}
         }
     } else if(screen==SCREEN_EDIT) {
         if(key==kb_KeyEnter) send_input();
-        else if(key==kb_KeyClear){if(photo_attached) drop_photo();screen=SCREEN_CHAT;}
+        else if(key==kb_KeyClear){if(photo_attached) drop_photo();screen=rename_id?SCREEN_LIST:SCREEN_CHAT;rename_id=edit_id=0;edit_photo=false;}
+        else if(key==kb_KeyMode&&modern&&!rename_id&&!edit_id){screen=SCREEN_MENU;menu_from_edit=true;menu_select=3;menu_top=0;}
         else if(key==kb_KeyLeft){if(cursor) cursor--;}
         else if(key==kb_KeyRight){if(cursor<input_len)cursor++;}
         else if(key==kb_KeyUp)cursor=0;
@@ -630,7 +1022,8 @@ int main(void) {
         if(key!=previous) {if(key) press(key);previous=key;repeat=clock();repeating=false;}
         else if(key&&(key==kb_KeyUp||key==kb_KeyDown||key==kb_KeyLeft||key==kb_KeyRight||key==kb_KeyDel)
                 &&elapsed(repeat,repeating?80:350)) {press(key);repeat=clock();repeating=true;}
-        if(dirty && elapsed(last_draw,45)) draw();
+        if(dirty && !(screen==SCREEN_LIVE&&(job==JOB_LIVE||job==JOB_CAPTURE)&&preview_started&&preview_received<sizeof preview)
+            &&elapsed(last_draw,screen==SCREEN_LIVE?30:45)) draw();
     }
     if(err==USB_SUCCESS) {disconnected();usb_Cleanup();}
     gfx_End();kb_Reset();

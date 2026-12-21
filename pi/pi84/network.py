@@ -45,6 +45,7 @@ class Network:
         self.lock = threading.Lock()
         self.state, self.detail = "BOOT", "Pi starting"
         self.stop_event, self.force = threading.Event(), threading.Event()
+        self.recheck=threading.Event()
         self.submissions = queue.Queue(maxsize=1)
         self.portal = None
         self.dns = None
@@ -69,6 +70,9 @@ class Network:
     def ready(self):
         with self.lock:
             return self.state == "READY"
+
+    def settings_changed(self):
+        self.recheck.set()
 
     def request_setup(self):
         self.force.set()
@@ -111,6 +115,8 @@ class Network:
            "802-11-wireless.mode", "ap", "802-11-wireless.band", "bg",
            "802-11-wireless-security.key-mgmt", "wpa-psk",
            "802-11-wireless-security.proto", "rsn",
+           "802-11-wireless-security.pairwise", "ccmp",
+           "802-11-wireless-security.group", "ccmp",
            "802-11-wireless-security.psk", self.cfg.get("setup_password"),
            "ipv4.method", "manual", "ipv4.addresses", IP + "/24",
            "ipv4.never-default", "yes", "ipv6.method", "disabled")
@@ -173,6 +179,9 @@ class Network:
         want_setup = False
         try:
             while not self.stop_event.is_set():
+                if self.recheck.is_set():
+                    self.recheck.clear()
+                    next_verify=0
                 if self.force.is_set():
                     self.force.clear()
                     want_setup = True
@@ -202,10 +211,11 @@ class Network:
                             next_verify = time.monotonic() + 60
                             if result == "ready":
                                 self.set("READY", "Groq ready")
-                            elif result in ("key", "model"):
-                                self.setup_error = ("Enter a valid Groq API key." if result == "key"
-                                                    else "The selected model is unavailable to this key. Choose a model.")
+                            elif result == "key":
+                                self.setup_error = "Enter a valid Groq API key."
                                 want_setup = True
+                            elif result == "model":
+                                self.set("OFFLINE","Model unavailable - select another")
                             else:
                                 self.set("OFFLINE", "Groq unavailable")
                                 next_verify = time.monotonic() + 15

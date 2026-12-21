@@ -26,6 +26,14 @@ def main():
         version_number(__version__)
         for i,name in enumerate(("P84A.8xp","P84B.8xp")):
             ti_payload((root/"calculator"/name).read_bytes(),i)
+        import base64
+        from .native_usb import entries, LIBS
+        from .native_assets import LAUNCHER, CLIBS
+        from .preferences import DEFAULT, WIRE, decode
+        launcher = list(entries(base64.b64decode(LAUNCHER)))
+        assert len(launcher)==1 and launcher[0][:2]==("PI84",6)
+        assert {row[0] for row in entries(base64.b64decode(CLIBS))}==set(LIBS)
+        assert decode(WIRE.pack(0,1,1024,1))==DEFAULT
         print("Pi84 runtime self-test OK:",__version__)
         return
     cfg = Config(args.config)

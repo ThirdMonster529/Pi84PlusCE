@@ -3,13 +3,14 @@ import os
 import tempfile
 import threading
 from pathlib import Path
+from .preferences import DEFAULT
 
 DEFAULT_SETUP_SSID = "Pi84PlusCE"
 DEFAULT_SETUP_PASSWORD = "rasberryti"
-DEFAULT_MODEL = "qwen/qwen3.8-27b"
-DEFAULTS = {"api_key": "", "model": DEFAULT_MODEL, "camera_width": 1920,
+DEFAULT_MODEL = DEFAULT["model"]
+DEFAULTS = {**DEFAULT, "api_key": "", "camera_width": 1920,
             "camera_height": 1080, "serial_port": "", "wlan": "wlan0",
-            "setup_after": 30, "camera_utility": "", "camera_index": 0}
+            "setup_after": 30, "native_usb": False, "camera_utility": "", "camera_index": 0}
 
 
 class Config:
@@ -37,6 +38,10 @@ class Config:
     def get(self, key):
         with self.lock:
             return self.data[key]
+
+    def snapshot(self):
+        with self.lock:
+            return self.data.copy()
 
     def update(self, **changes):
         with self.lock:

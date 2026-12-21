@@ -2,10 +2,12 @@
 import base64
 import json
 import unicodedata
+import math
+from .preferences import GPT, QWEN, DEFAULT
 import requests
 
 BASE = "https://api.groq.com/openai/v1"
-MAX_REPLY = 3000
+MAX_REPLY = 20000
 SYSTEM = ("You are Pi84, a helpful study and general-purpose assistant on a small"
           " calculator display. Explain clearly and concisely. Use plain text,"
           " short paragraphs, ASCII math notation, and no Markdown tables."
@@ -13,7 +15,22 @@ SYSTEM = ("You are Pi84, a helpful study and general-purpose assistant on a smal
 
 
 class APIError(Exception):
-    pass
+    def __init__(self, message, retry=0):
+        super().__init__(message)
+        self.retry = retry
+
+
+def retry_seconds(headers):
+    try:
+        return min(86400, max(1, math.ceil(float(headers.get("retry-after", 0))))) if headers.get("retry-after") else 0
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def estimated_tokens(history, prompt, image):
+    # Approximate English text; reserve image token cost for Qwen.
+    text = SYSTEM + prompt + "".join(x["content"] for x in history)
+    return (len(text)+3)//4 + 2048*bool(image) + 24
 
 
 def ascii_text(text):
@@ -56,16 +73,28 @@ def _error(code):
     }.get(code, f"Groq returned HTTP {code}. Try again later.")
 
 
-def stream(key, model, history, prompt, image, cancel):
+def stream(key, model, history, prompt, image, cancel, settings=None, usage=None):
     """Yield ASCII deltas. Never include secrets or provider error bodies."""
+    settings = settings or DEFAULT
+    if model == GPT and image is not None:
+        raise APIError("GPT-OSS is text only. Choose Qwen to use photos.")
     user = prompt or "Describe this image and answer any visible question."
     if image is not None:
         user = [{"type": "text", "text": user},
                 {"type": "image_url", "image_url": {
                     "url": "data:image/jpeg;base64," + base64.b64encode(image).decode("ascii")}}]
-    body = {"model": model, "messages": [{"role": "system", "content": SYSTEM}]
+    length = {"concise":"Keep the final answer brief, ideally a few sentences.",
+              "balanced":"Give a balanced answer with key details.",
+              "detailed":"Give a thorough answer, using short paragraphs and clear steps."}[settings["response_length"]]
+    body = {"model": model, "messages": [{"role": "system", "content": SYSTEM + " " + length}]
             + history + [{"role": "user", "content": user}],
-            "stream": True, "max_completion_tokens": 1200}
+            "stream": True, "max_completion_tokens": settings["max_completion_tokens"]}
+    if model in (GPT,QWEN):
+        body["reasoning_effort"] = settings["reasoning_effort"]
+        if model == GPT:
+            body["include_reasoning"] = False
+        else:
+            body["reasoning_format"] = "hidden"
     limit = MAX_REPLY - len("\n[Reply shortened]")
     sent = 0
     completed = False
@@ -74,7 +103,8 @@ def stream(key, model, history, prompt, image, cancel):
                            headers={"Authorization": "Bearer " + key},
                            json=body, stream=True, timeout=(8, 35)) as res:
             if not res.ok:
-                raise APIError(_error(res.status_code))
+                retry = retry_seconds(getattr(res, "headers", {})) if res.status_code == 429 else 0
+                raise APIError(_error(res.status_code) + (f" Retry in {retry}s." if retry else ""), retry)
             for line in res.iter_lines(chunk_size=128):
                 if cancel.is_set():
                     return
@@ -88,6 +118,11 @@ def stream(key, model, history, prompt, image, cancel):
                     data = json.loads(event)
                     if data.get("error"):
                         raise APIError("Groq returned an error during the response.")
+                    reported = data.get("usage") or (data.get("x_groq") or {}).get("usage")
+                    if usage is not None and isinstance(reported, dict):
+                        inp, out = reported.get("prompt_tokens"), reported.get("completion_tokens")
+                        if type(inp) is int and type(out) is int and inp>=0 and out>=0:
+                            usage.update(input=inp, output=out, exact=True)
                     choices = data.get("choices") or []
                     if not choices:
                         continue
@@ -95,6 +130,8 @@ def stream(key, model, history, prompt, image, cancel):
                     text = ascii_text(delta.get("content") or "")
                 except (ValueError, TypeError, AttributeError):
                     raise APIError("Invalid response from Groq.") from None
+                if choices[0].get("finish_reason") == "length" and sent:
+                    yield "\n[Token limit reached]"
                 if not text:
                     continue
                 room = limit - sent

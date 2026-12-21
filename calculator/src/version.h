@@ -1,7 +1,7 @@
 #ifndef PI84_VERSION_H
 #define PI84_VERSION_H
-#define PI84_VERSION 0x000201UL
-#define PI84_VERSION_STR "0.2.1"
+#define PI84_VERSION 0x000300UL
+#define PI84_VERSION_STR "0.3.0"
 #ifndef PI84_SLOT
 #define PI84_SLOT 0
 #endif

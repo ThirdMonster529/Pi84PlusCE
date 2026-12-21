@@ -4,12 +4,16 @@ import os
 import queue
 import threading
 import time
+import struct
+import subprocess
+import sqlite3
 
 import serial
 from serial.tools import list_ports
 
 from . import protocol as p
-from . import camera, groq, update_assets
+from . import camera, groq, update_assets, preferences
+from .history import History
 
 LOG = logging.getLogger("pi84.usb")
 
@@ -29,6 +33,104 @@ class Session:
         self.history = []
         self.image = None
         self.handshake = False
+        self.store = None
+        self.chat = None
+        self.live = None
+        self.live_at = 0
+        self.modern = False
+
+    def ensure_history(self):
+        if self.store is None:
+            self.store = History(self.cfg.path.parent / "conversations.sqlite3")
+        if self.chat is None:
+            self.chat = self.store.current()
+        self.modern = True
+
+    def close_live(self):
+        if self.live is not None:
+            self.live.close()
+            self.live = None
+
+    def prefs(self, request=0):
+        self.emit(p.PREF_STATE, request, preferences.encode(self.cfg))
+
+    def usage(self, request=0, cancel=None):
+        if self.store is None:
+            return
+        minute, day, last, retry = self.store.usage(self.cfg.get("model"))
+        numbers = (*minute[:2], *day[:2], *last[:2])
+        self.emit(p.USAGE_STATE, request, struct.pack("<6IBI", *(min(0xffffffff, n) for n in numbers),
+                                                      (1 if last[2] else 0) | (2 if minute[2] and day[2] else 0),retry),cancel)
+
+    def send_page(self, request, page, cancel):
+        rows, more = self.store.page(self.chat, page)
+        self.emit(p.PAGE_BEGIN, request, struct.pack("<IHB", self.chat,page,more),cancel)
+        self.emit(p.CHAT_TITLE,request,self.store.title(self.chat),cancel)
+        for mid,role,photo,body in rows:
+            self.emit(p.MESSAGE_BEGIN, request, struct.pack("<IBB",mid,role,photo),cancel)
+            for start in range(0,len(body),p.MAX_PAYLOAD):
+                self.emit(p.MESSAGE_DATA,request,body[start:start+p.MAX_PAYLOAD],cancel)
+            self.emit(p.MESSAGE_END,request,cancel=cancel)
+
+    def send_preview(self, request, preview, cancel):
+        self.emit(p.PREVIEW_BEGIN,request,bytes([camera.WIDTH,camera.HEIGHT]),cancel)
+        for start in range(0,len(preview),p.MAX_PAYLOAD-2):
+            self.emit(p.PREVIEW_DATA,request,start.to_bytes(2,"little")+preview[start:start+p.MAX_PAYLOAD-2],cancel)
+
+    def management(self, frame, cancel):
+        kind, raw, req = frame.kind, frame.payload, frame.request
+        self.ensure_history()
+        if kind == p.PREF_SET:
+            settings = preferences.decode(raw)
+            if self.image is not None and settings["model"] != preferences.QWEN:
+                raise groq.APIError("Discard attached photo before switching models.")
+            self.close_live()
+            self.cfg.update(**settings)
+            notify=getattr(self.network,"settings_changed",None)
+            if notify:notify()
+            self.prefs(req)
+            self.usage(req)
+        elif kind == p.CHAT_LIST:
+            if len(raw)!=2: raise ValueError("Invalid page.")
+            page=struct.unpack("<H",raw)[0]
+            rows,more=self.store.list(page)
+            self.emit(p.LIST_BEGIN,req,struct.pack("<HB",page,more),cancel)
+            for chat,title,count in rows:
+                self.emit(p.LIST_ROW,req,struct.pack("<II",chat,count)+groq.ascii_text(title).encode("ascii"),cancel)
+        elif kind in (p.CHAT_CURRENT,p.CHAT_OPEN,p.CHAT_PAGE,p.NEW_CHAT):
+            page=0
+            if kind == p.CHAT_OPEN:
+                if len(raw)!=4: raise ValueError("Invalid conversation ID.")
+                chat=struct.unpack("<I",raw)[0]
+                self.store.select(chat)
+                self.chat=chat
+            elif kind == p.NEW_CHAT:
+                self.chat=self.store.new()
+            elif kind == p.CHAT_PAGE:
+                if len(raw)!=2: raise ValueError("Invalid page.")
+                page=struct.unpack("<H",raw)[0]
+            elif raw:
+                raise ValueError("Unexpected payload.")
+            self.image=None
+            self.close_live()
+            self.send_page(req,page,cancel)
+            self.usage(req)
+        elif kind in (p.CHAT_RENAME,p.CHAT_DELETE):
+            if len(raw)<4: raise ValueError("Invalid conversation ID.")
+            chat=struct.unpack_from("<I",raw)[0]
+            if kind == p.CHAT_RENAME:
+                self.store.rename(chat,raw[4:].decode("ascii","replace"))
+            else:
+                if len(raw)!=4: raise ValueError("Invalid delete.")
+                self.store.delete(chat)
+                if self.chat==chat:
+                    self.chat=self.store.current()
+            self.image=None
+        elif kind == p.USAGE_GET:
+            self.usage(req)
+        else:
+            raise ValueError("Invalid management command.")
+
 
     def emit(self, kind, request=0, payload=b"", cancel=None):
         if isinstance(payload, str):
@@ -60,6 +162,7 @@ class Session:
 
     def do_job(self, frame, cancel):
         error, is_preview = None, False
+        terminal = None
         try:
             if frame.kind == p.UPDATE_CHECK:
                 result = update_assets.get_update(frame.payload)
@@ -77,7 +180,31 @@ class Session:
                     self.active=None
                 self.emit(p.UPDATE_END,frame.request,cancel=cancel)
                 return
+            elif frame.kind in (p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,p.CHAT_DELETE,p.CHAT_CURRENT,p.USAGE_GET) or (frame.kind==p.NEW_CHAT and self.modern):
+                self.management(frame,cancel)
+            elif frame.kind == p.LIVE_STOP:
+                self.close_live()
+                self.image=None
+            elif frame.kind == p.LIVE_FRAME:
+                if self.cfg.get("model") != preferences.QWEN:
+                    raise groq.APIError("Choose Qwen to use the camera.")
+                if self.live is None:
+                    self.live=camera.LiveCamera(self.cfg)
+                preview=self.live.frame(cancel)
+                self.live_at=time.monotonic()
+                self.send_preview(frame.request,preview,cancel)
+                terminal=p.LIVE_END
+            elif frame.kind == p.SAVED_PHOTO:
+                self.ensure_history()
+                if len(frame.payload)!=4:raise ValueError("Invalid photo ID.")
+                jpeg=self.store.photo(self.chat,struct.unpack("<I",frame.payload)[0])
+                if jpeg is None:raise groq.APIError("Saved photo not found.")
+                self.send_preview(frame.request,camera.preview(jpeg),cancel)
+                is_preview=True
             elif frame.kind == p.CAPTURE:
+                if self.cfg.get("model")==preferences.GPT or (self.modern and self.cfg.get("model")!=preferences.QWEN):
+                    raise groq.APIError("Choose Qwen to use the camera.")
+                self.close_live()
                 jpeg, preview = camera.capture(self.cfg, cancel)
                 if cancel.is_set():
                     return
@@ -90,15 +217,35 @@ class Session:
                     self.emit(p.PREVIEW_DATA, frame.request, payload, cancel)
                 is_preview = True
             else:
-                prompt = frame.payload.decode("ascii", errors="replace").strip()
-                image = self.image if frame.kind == p.IMAGE_CHAT else None
+                self.close_live()
+                before=None
+                payload=frame.payload
+                image=self.image if frame.kind==p.IMAGE_CHAT else None
+                if frame.kind==p.EDIT_CHAT:
+                    self.ensure_history()
+                    if len(payload)<4: raise ValueError("Invalid edit.")
+                    before=struct.unpack_from("<I",payload)[0]
+                    _,image=self.store.editable(self.chat,before)
+                    payload=payload[4:]
+                prompt=payload.decode("ascii",errors="replace").strip()
+                if image is not None and self.cfg.get("model")==preferences.GPT:
+                    raise groq.APIError("This photo requires Qwen. Switch models first.")
                 if frame.kind == p.IMAGE_CHAT and image is None:
                     raise groq.APIError("No photo is available. Capture one again.")
                 if not prompt and image is None:
                     raise groq.APIError("Type a message first.")
                 if not self.network.ready():
                     raise groq.APIError("AI is offline. Check setup and network.")
+                settings=preferences.read(self.cfg)
+                model=settings["model"]
+                context=self.store.context(self.chat,before) if self.modern else list(self.history)
+                if self.modern:
+                    retry=self.store.usage(model)[3]
+                    if retry:
+                        raise groq.APIError(f"Rate limit: retry in {retry}s.")
                 parts = []
+                usage={}
+                attempted=False
                 pending = ""
                 last_flush = time.monotonic()
                 def flush():
@@ -108,8 +255,10 @@ class Session:
                     pending = ""
                     last_flush = time.monotonic()
                 try:
-                    for delta in groq.stream(self.cfg.get("api_key"), self.cfg.get("model"),
-                                             list(self.history), prompt, image, cancel):
+                    args=(self.cfg.get("api_key"),model,context,prompt,image,cancel)
+                    attempted=True
+                    stream=groq.stream(*args,settings=settings,usage=usage) if self.modern else groq.stream(*args)
+                    for delta in stream:
                         if cancel.is_set():
                             return
                         parts.append(delta)
@@ -117,18 +266,30 @@ class Session:
                         # Batch tiny tokens to avoid overloading the 48 MHz calculator.
                         if len(pending) >= 96 or time.monotonic()-last_flush >= 0.08 or len(parts) == 1:
                             flush()
+                except groq.APIError as exc:
+                    if self.modern and exc.retry:
+                        self.store.retry(model,exc.retry)
+                    raise
                 finally:
+                    if self.modern and attempted:
+                        self.store.record(model,usage.get("input",groq.estimated_tokens(context,prompt,image)),
+                                          usage.get("output",(sum(map(len,parts))+3)//4),usage.get("exact",False))
+                        self.usage(frame.request,cancel)
                     if pending and not cancel.is_set():
                         flush()
                 if not cancel.is_set():
                     user = ("[Photo] " if image else "") + (prompt or "Describe this photo.")
+                    if self.modern:
+                        self.chat=self.store.append(self.chat,prompt,"".join(parts),image,before)
                     self.history += [{"role": "user", "content": user},
                                      {"role": "assistant", "content": "".join(parts)}]
                     # Each image is sent once; only its textual summary stays in history.
                     self.history[:] = self.history[-12:]
                     if image:
                         self.image = None
-        except (ValueError,OSError) as exc:
+        except ValueError as exc:
+            error = "Invalid calculator request or conversation." if frame.kind!=p.UPDATE_CHECK else "Calculator update unavailable or invalid."
+        except (OSError,sqlite3.Error) as exc:
             if frame.kind == p.UPDATE_CHECK:
                 error="Calculator update unavailable or invalid."
             else:
@@ -140,8 +301,14 @@ class Session:
             LOG.exception("Unexpected job failure")
             error = "Internal Pi error. Check the service log."
         finally:
-            if cancel.is_set() and frame.kind == p.CAPTURE:
-                self.image = None
+            if (frame.kind in (p.CAPTURE,p.LIVE_FRAME) and (cancel.is_set() or error)) or self.closed.is_set():
+                self.close_live()
+                self.image=None
+            if terminal and not error and not cancel.is_set():
+                with self.lock:
+                    self.active=None
+                self.emit(terminal,frame.request,cancel=cancel)
+                return
             if frame.kind != p.UPDATE_CHECK or error or cancel.is_set():
                 self.finish(frame.request, cancel, error, is_preview)
 
@@ -151,6 +318,7 @@ class Session:
                 return
             self.handshake = True
             self.emit(p.STATUS, payload=self.network.status())
+            self.prefs()
             return
         if not self.handshake or not frame.request:
             return
@@ -163,7 +331,7 @@ class Session:
             if self.active:
                 self.emit(p.ERROR, frame.request, "Previous request is still finishing. Try again.")
                 return
-            if frame.kind == p.NEW_CHAT:
+            if frame.kind == p.NEW_CHAT and not self.modern:
                 self.history.clear()
                 self.image = None
                 self.emit(p.DONE, frame.request)
@@ -173,7 +341,9 @@ class Session:
             elif frame.kind == p.DISCARD:
                 self.image = None
                 self.emit(p.DONE, frame.request)
-            elif frame.kind in (p.CHAT, p.CAPTURE, p.IMAGE_CHAT, p.UPDATE_CHECK):
+            elif frame.kind in (p.CHAT, p.CAPTURE, p.IMAGE_CHAT, p.UPDATE_CHECK,
+                                p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,
+                                p.CHAT_DELETE,p.EDIT_CHAT,p.LIVE_FRAME,p.LIVE_STOP,p.CHAT_CURRENT,p.USAGE_GET,p.NEW_CHAT,p.SAVED_PHOTO):
                 cancel = threading.Event()
                 self.active = (frame.request, cancel)
                 self.worker = threading.Thread(target=self.do_job, args=(frame, cancel), daemon=True)
@@ -185,6 +355,8 @@ class Session:
         self.io_thread = threading.current_thread()
         try:
             while not shutdown.is_set():
+                if self.live is not None and self.active is None and time.monotonic()-self.live_at>5:
+                    self.close_live()
                 # Control replies are separate so the I/O thread cannot block on its own queue.
                 for _ in range(8):
                     try:
@@ -207,6 +379,8 @@ class Session:
                     self.active[1].set()
             if self.worker:
                 self.worker.join(timeout=0.3)
+            if not self.worker or not self.worker.is_alive():
+                self.close_live()
 
 
 def find_port(config):
@@ -223,13 +397,27 @@ def find_port(config):
 
 
 def usb_loop(config, network, shutdown):
+    native_seen=None
+    from . import native_usb
+    from pathlib import Path
     while not shutdown.is_set():
         path = find_port(config)
         if path is None:
+            if config.get("native_usb"):
+                device=native_usb.native_device()
+                if device is None:
+                    native_seen=None
+                elif device!=native_seen and not update_assets.PENDING.exists():
+                    native_seen=device
+                    try:
+                        native_usb.automatic(config,Path(__file__).resolve().parents[1])
+                    except (RuntimeError,OSError,ValueError,subprocess.SubprocessError):
+                        LOG.warning("Native USB sync stopped. Review with manual probe.")
             shutdown.wait(0.8)
             continue
+        native_seen=None
         try:
-            with serial.Serial(path, 115200, timeout=0.035, write_timeout=2,
+            with serial.Serial(path, 115200, timeout=0.012, write_timeout=2,
                                exclusive=True) as port:
                 LOG.info("Calculator serial port opened")
                 Session(config, network).run(port, shutdown)

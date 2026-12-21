@@ -44,8 +44,9 @@ def render(config, networks, token, error=""):
 <hr><h2>AI configuration</h2>
 <label for="key">Groq API key</label>
 <input id="key" name="key" type="password" maxlength="300" placeholder="{key_hint}" autocomplete="new-password">
-<label for="model">Model ID</label><input id="model" name="model" value="{model}" maxlength="120" required>
-<p class="note">Get a key at console.groq.com/keys before joining this setup Wi-Fi. Choose a vision-capable model to use the camera.</p>
+<label for="model">Model ID</label><input id="model" name="model" list="models" value="{model}" maxlength="120" required>
+<datalist id="models"><option value="openai/gpt-oss-120b"></option><option value="qwen/qwen3.8-27b"></option></datalist>
+<p class="note">Get a key at console.groq.com/keys before joining this setup Wi-Fi. GPT-OSS is text-only. Select Qwen for image support. You can change model in calculator settings later.</p>
 <button type="submit">Save &amp; connect</button>
 <small>Your Wi-Fi will disconnect briefly while Pi84 connects. If setup fails, rejoin the Pi84 hotspot and try again. Credentials stay on this device.</small>
 </form>""")
