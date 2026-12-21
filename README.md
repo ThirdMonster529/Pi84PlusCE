@@ -21,7 +21,7 @@ Pi84 v0.4.0 expands the calculator into a complete AI companion with a Wi-Fi man
   Context and title options also live in the dashboard. Older context is
   compacted locally into bounded excerpts without extra inference calls.
 - **MODE → Local dashboard:** on ordinary Wi-Fi, explicitly open an expiring
-  local HTTPS service and use its address and temporary password from your
+  local HTTPS service and use its address and temporary six-digit PIN from your
   phone or PC. Verify the displayed self-signed certificate fingerprint;
   do not expose to the Internet. Close it with 2nd, or wait for 30 minutes.
 - **MODE → Token / rate usage:** local rolling usage and the last provider

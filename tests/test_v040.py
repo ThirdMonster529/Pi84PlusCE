@@ -206,8 +206,12 @@ class DashboardTests(unittest.TestCase):
                 self.assertIn("Sign in",response.text)
                 self.assertNotIn("&lt;script&gt;",response.text)
                 data=dict(action="login",csrf=dash.login_token,password=dash.password)
-                self.assertEqual(s.post(addr+"/action",data=data,timeout=5).status_code,403)
-                headers={"Origin":addr}
+                self.assertRegex(dash.password,r"^[0-9]{6}$")
+                self.assertEqual(s.post(addr+"/action",data={**data,"csrf":"bad"},timeout=5).status_code,403)
+                self.assertEqual(dash.failures,0)
+                self.assertEqual(s.post(addr+"/action",data=data,headers={"Origin":"https://foreign.example"},timeout=5).status_code,403)
+                self.assertEqual(s.post(addr+"/action",data=data,headers={"Origin":"null","Sec-Fetch-Site":"cross-site"},timeout=5).status_code,403)
+                headers={"Origin":"null","Sec-Fetch-Site":"same-origin"}
                 response=s.post(addr+"/action",data=data,headers=headers,timeout=5)
                 self.assertEqual(response.status_code,200)
                 for flag in ("Secure","HttpOnly","SameSite=Strict"):self.assertIn(flag,response.headers["Set-Cookie"])
@@ -218,13 +222,26 @@ class DashboardTests(unittest.TestCase):
                 self.assertNotIn("gsk_secret_never_echo",s.get(addr+"/providers",timeout=5).text)
                 fields=dict(action="preferences",csrf=token,instructions="Explain briefly",budget="2500",smart="1",titles="1")
                 self.assertEqual(s.post(addr+"/action",data={**fields,"csrf":"bad"},headers=headers,timeout=5).status_code,403)
-                self.assertEqual(s.post(addr+"/action",data=fields,headers=headers,timeout=5).status_code,200)
+                self.assertEqual(s.post(addr+"/action",data=fields,timeout=5).status_code,200)
                 self.assertEqual(cfg.get("instructions"),"Explain briefly")
                 self.assertEqual(cfg.get("context_chars"),2500)
                 self.assertEqual(s.get(addr+"/wifi",timeout=5).status_code,200)
                 self.assertEqual(s.post(addr+"/action",data=dict(action="logout",csrf=token),headers=headers,timeout=5).status_code,200)
                 self.assertIn("Sign in",s.get(addr+"/",timeout=5).text)
             finally:dash.stop();s.close()
+    def test_pin_attempt_limit_and_leading_zeros(self):
+        with tempfile.TemporaryDirectory() as d,patch("pi84.dashboard.secrets.randbelow",return_value=42):
+            cfg=Config(Path(d)/"cfg")
+            dash=Dashboard(cfg,object(),"127.0.0.1",0,tls=False)
+            try:
+                self.assertEqual(dash.password,"000042")
+                self.assertIn("PIN: 000042",dash.info())
+                data=dict(action="login",csrf=dash.login_token,password="999999")
+                for _ in range(5):
+                    self.assertEqual(requests.post(dash.origin+"/action",data=data,timeout=5).status_code,401)
+                self.assertTrue(dash.expired())
+                self.assertEqual(requests.post(dash.origin+"/action",data={**data,"password":dash.password},timeout=5).status_code,403)
+            finally:dash.stop()
     def test_tls_expiry(self):
         with tempfile.TemporaryDirectory() as d:
             cfg=Config(Path(d)/"cfg")
