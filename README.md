@@ -1,10 +1,25 @@
-# Pi84 v0.3.1 — TI-84 Plus CE AI chat
+# Pi84 v0.3.2 — TI-84 Plus CE AI chat
 
 A native calculator chat application and lightweight Raspberry Pi gateway for Groq. Pi84 uses the calculator as its user interface; **the AI inference runs at Groq, not on the Pi or calculator**.
 
-## v0.3.1 OTA repair
+## v0.3.2 — December 20, 2026
 
-This revision fixes gaps in v0.3.0's calculator update protocol. It cannot establish the exact cause of a failed historical flash write from old logs alone. Both the Pi and calculator have been rebuilt.
+Compared with v0.3.1:
+
+- The normal top bar shows the actual compiled calculator app version next to its connection status.
+- MODE → **User guide** opens 12 offline topics covering the existing features and controls. LEFT/RIGHT switches topics, UP/DOWN scrolls, CLEAR returns to Settings.
+- MODE → **Latest update** shows the build's release date (2026-12-20), version and changes relative to v0.3.1. UP/DOWN scrolls the notes.
+- The v0.3.1 receiver-paced transfer, install receipts, signature trust and A/B update implementation are unchanged. This release is intended for the first physical v0.3.1 → v0.3.2 OTA test.
+
+### Test the actual calculator OTA
+
+Leave the calculator on v0.3.1. Install **only the Pi folder** using the upgrade instructions below. Do not send the new calculator files with TI Connect CE yet. Start the service, connect the calculator, and open the existing app. Watch `sudo journalctl -u pi84 -f`; the app may update automatically, or select MODE → Check calculator update while idle. A successful test shows `v0.3.2` in the calculator top bar and `running_confirmed` in the diagnostic journal. Keep the previous working slot. If the transfer reports insufficient space or another error, do not keep retrying; record the message and use the recovery instructions.
+
+This local-USB test does not require GitHub signing configuration. A test of the full GitHub-to-Pi-to-calculator chain does require publishing the signed assets and configuring the pinned public key.
+
+## Retained v0.3.1 OTA repair
+
+The previous revision fixed gaps in v0.3.0's calculator update protocol. It cannot establish the exact cause of a failed historical flash write from old logs alone. Both the Pi and calculator have been rebuilt.
 
 - Receiver-paced USB transfer: every 512-byte chunk is acknowledged only after the calculator writes it. Legacy calculators get slower 256-byte chunks.
 - Reserve complete inactive-slot storage before sending data; validate checksums, readback, archived program and metadata.
@@ -13,7 +28,7 @@ This revision fixes gaps in v0.3.0's calculator update protocol. It cannot estab
 - Manual update check can request a signed GitHub release check, stage and restart the Pi backend, wait through startup probation and update the calculator.
 - Native USB auto sync remains off by default and will not compete with a recent serial update.
 
-**One-time migration:** Install the Pi package locally with `--upgrade` to replace the stable bootstrap. Your currently installed v0.3.0 calculator may be able to receive the new payload through its legacy updater, but cannot use the new acknowledgement protocol until v0.3.1 runs. If it fails again, back up and transfer the new PI84 and P84A manually once. Afterwards, new releases can use the repaired protocol. A same-version check cannot exercise a complete transfer; use a higher version for a controlled future OTA test.
+**Older installations:** A v0.3.0 calculator still uses a legacy transfer until a newer calculator binary runs. An already-installed v0.3.1 app uses the acknowledged transfer without manual sideloading. A same-version check cannot exercise a complete transfer.
 
 ### See the real update status
 
@@ -57,22 +72,22 @@ No SD-card reflash is required. Back up your calculator with TI Connect CE, and 
 2. Copy the Pi folder to a **new** directory on your Pi (replace username/hostname if different):
 
    ```powershell
-   scp -r pi pi@pi.local:~/pi84-v031
+   scp -r pi pi@pi.local:~/pi84-v032
    ssh pi@pi.local
    ```
 
 3. Run over SSH:
 
    ```bash
-   cd ~/pi84-v031
+   cd ~/pi84-v032
    sudo bash install.sh --upgrade
    sudo systemctl start pi84
    cat /opt/pi84-current/VERSION
    ```
 
-   Expected version: 0.3.1. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
+   Expected version: 0.3.2. The service starts automatically on future boots. If the Pi enters setup mode, the previous Wi-Fi/SSH connection may drop. Reconnect using the setup network or configured Wi-Fi.
 
-4. For this repair, try opening the existing app with the Pi connected and watch the SSH log. The backend supports old clients with deliberately slower transfer pacing. If the legacy application still fails, close it and manually transfer `PI84.8xp` and `P84A.8xp` from **release/** after backing up. Existing compatible CLIBS do not need replacement. Launch PI84 via Cesium and check **MODE → Connection information**; it now shows the running calculator version. This is a one-time migration into the reliable transfer protocol. Do not delete your previous working slot or metadata merely to make space. Free unrelated RAM by archiving suitable variables using TI OS if necessary.
+4. For the v0.3.2 OTA test, keep the v0.3.1 calculator app installed. Open it with the Pi connected and watch the SSH log. Select MODE → Check calculator update if needed. Confirm the new version in the top bar and `running_confirmed` in the Pi journal. Only use manual calculator transfer if the tested OTA path fails and you need recovery. Back up first.
 
 ## Fresh installation
 
@@ -149,7 +164,7 @@ Completed exchanges and photos are stored in `/var/lib/pi84/conversations.sqlite
 New optional **native USB installation** supports the normal calculator home screen (not running Pi84). It uses TiLP libraries, writes only the Pi84 program/metadata and missing shared libraries, checks the model and verifies each transfer by readback. It never installs TI OS, executes a program, or deletes other files. First back up with TI Connect CE. Native writes are **off by default** because physical USB has not been verified.
 
 ```bash
-cd ~/pi84-v031
+cd ~/pi84-v032
 sudo bash native/install.sh
 sudo systemctl stop pi84
 cd /opt/pi84-current
@@ -185,7 +200,7 @@ rpicam-hello --list-cameras
 
 ## Build and verify
 
-The source is included. Use CE C/C++ toolchain v15.0 on a development machine; on PATH run:
+The source is included. For future versions update both `pi/pi84/__init__.py` and `calculator/release_notes.json` (version, previous version, date and changes). The build generates the in-app release notes from this metadata and rejects mismatched versions. Use CE C/C++ toolchain v15.0 on a development machine; on PATH run:
 
 ```bash
 python3 tools/build_release.py

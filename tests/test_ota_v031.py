@@ -89,7 +89,7 @@ class CalcOTATests(unittest.TestCase):
     def setUp(self):self.lib.mock_reset()
     def status(self,d):
         return json.loads((Path(d)/"calculator-ota.json").read_text())
-    def request(self,link,running=0x300,flags=1):
+    def request(self,link,running=0x301,flags=1):
         link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,running,flags))
         payload=link.receive(p.UPDATE_BEGIN,9).payload
         slot,v,size,crc=struct.unpack("<BIHI",payload)
@@ -145,12 +145,12 @@ class CalcOTATests(unittest.TestCase):
                 absent=Record()
                 self.assertFalse(self.lib.slot_read(1,ctypes.byref(absent)))
             with PTY(d) as link:
-                link.send(p.UPDATE_REPORT,0,calc_ota.REPORT.pack(0,0x300,4,1,VERSION))
+                link.send(p.UPDATE_REPORT,0,calc_ota.REPORT.pack(0,0x301,4,1,VERSION))
                 link.receive(p.UPDATE_REPORT_OK,0)
                 self.assertEqual(self.status(d)["attempt"]["state"],"program_archive_failed")
     def test_preallocation_failure_and_marker_failure_preserve_active_slot(self):
         raw=ti_payload((ROOT/"release/P84A.8xp").read_bytes(),0)
-        old=Record(0x300,len(raw),zlib.crc32(raw)&0xffffffff)
+        old=Record(0x301,len(raw),zlib.crc32(raw)&0xffffffff)
         h=self.lib.slot_prepare(0,len(raw));self.assertTrue(h)
         self.assertEqual(self.lib.ti_Write(raw,1,len(raw),h),len(raw));self.lib.ti_Close(h)
         self.assertTrue(self.lib.slot_commit(0,ctypes.byref(old)))

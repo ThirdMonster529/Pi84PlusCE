@@ -13,6 +13,8 @@
 #include <time.h>
 #include "protocol.h"
 #include "text.h"
+#include "guide.h"
+#include "release_notes.h"
 
 #define MSG_COUNT 8
 #define MSG_CAP 3000
@@ -37,7 +39,7 @@
 #define COLOR_INPUT 10
 #define COLOR_TRANSPARENT 255
 
-typedef enum { SCREEN_CHAT, SCREEN_EDIT, SCREEN_PREVIEW, SCREEN_MENU, SCREEN_INFO, SCREEN_PREF, SCREEN_LIST, SCREEN_USAGE, SCREEN_LIVE, SCREEN_TOKEN, SCREEN_UPDATE } screen_t;
+typedef enum { SCREEN_CHAT, SCREEN_EDIT, SCREEN_PREVIEW, SCREEN_MENU, SCREEN_INFO, SCREEN_PREF, SCREEN_LIST, SCREEN_USAGE, SCREEN_LIVE, SCREEN_TOKEN, SCREEN_UPDATE, SCREEN_GUIDE, SCREEN_RELEASE_NOTES } screen_t;
 typedef enum { JOB_NONE, JOB_CHAT, JOB_CAPTURE, JOB_OTHER, JOB_UPDATE, JOB_PAGE, JOB_LIST, JOB_PREF, JOB_USAGE, JOB_LIVE } job_t;
 typedef struct {
     char body[MSG_CAP+1];
@@ -55,6 +57,8 @@ static clock_t last_live;
 static bool modern, page_ready, reload_page, page_more, list_more, list_refresh;
 static bool selecting, confirm_delete, menu_from_edit;
 static uint8_t selected_message, menu_top, pref_row, list_select, list_count;
+static uint8_t guide_topic;
+static uint16_t doc_scroll;
 static uint16_t page_num, list_page;
 static bool page_newer;
 static uint32_t chat_id, edit_id, rename_id;
@@ -223,10 +227,20 @@ static void palette(void) {
     gfx_SetPalette(p,sizeof p,0);
 }
 static void header(const char *title) {
-    rect(0,0,320,CHAT_TOP,COLOR_BAR); text_at(title,9,9,COLOR_WHITE);
+    rect(0,0,320,CHAT_TOP,COLOR_BAR);
+    const char *version="v" PI84_VERSION_STR;
+    int vx=310-(int)gfx_GetStringWidth(version);
+    text_at(version,vx,9,COLOR_MUTED);
     uint8_t col=ai_ready?COLOR_GOOD:(pi_seen?COLOR_WARN:COLOR_MUTED);
-    int sx=310-(int)gfx_GetStringWidth(status);
-    gfx_SetColor(col); gfx_FillCircle(sx-8,13,3); text_at(status,sx,9,col);
+    // Give the actual compiled version a fixed right-aligned space and
+    // prevent a long screen title or status from drawing into it.
+    uint16_t max_status=(uint16_t)(vx-8-112);
+    line_t st=text_line(status,(uint16_t)strlen(status),0,max_status,char_width);
+    int sx=vx-8-st.width;
+    gfx_SetColor(col); gfx_FillCircle(sx-8,13,3); draw_line(status,st,sx,9,col);
+    uint16_t title_width=(uint16_t)(sx>26?sx-26:1);
+    line_t t=text_line(title,(uint16_t)strlen(title),0,title_width,char_width);
+    draw_line(title,t,9,9,COLOR_WHITE);
 }
 static void draw_chat(void) {
     clamp_scroll();
@@ -348,8 +362,9 @@ static void draw_edit(void) {
     rect(0,CHAT_BOTTOM,320,30,COLOR_BAR);
     footer_button(5,310,rename_id?"ENTER: save name":edit_id?"ENTER: resend as new branch":photo_attached?"ENTER: send photo + message":"ENTER: send message",true);
 }
-static const char *menu_items[]={"Connection information","Start Wi-Fi / API setup","Saved conversations","AI settings","Token limit","Token / rate usage","New conversation","Check calculator update","Exit Pi84"};
-#define MENU_COUNT 9
+static const char *menu_items[]={"Connection information","Start Wi-Fi / API setup","Saved conversations","AI settings","Token limit","Token / rate usage","New conversation","Check calculator update","User guide","Latest update","Exit Pi84"};
+#define MENU_COUNT (sizeof menu_items/sizeof menu_items[0])
+#define MENU_EXIT (MENU_COUNT-1)
 static void draw_menu(void) {
     header("Settings");
     if(menu_select<menu_top)menu_top=menu_select;
@@ -361,7 +376,9 @@ static void draw_menu(void) {
         text_at(menu_items[i],21,y+9,(modern||i<2||i>5)?COLOR_WHITE:COLOR_MUTED);
     }
     if(notice[0])wrap_at(notice,12,203,296,COLOR_WARN,1);
-    text_at("UP/DOWN  ENTER  CLEAR: back",70,224,COLOR_MUTED);
+    text_at("UP/DOWN  ENTER  CLEAR: back",12,224,COLOR_MUTED);
+    char page[14];snprintf(page,sizeof page,"%u/%u",(unsigned)menu_select+1,(unsigned)MENU_COUNT);
+    text_at(page,308-(int)gfx_GetStringWidth(page),224,COLOR_MUTED);
 }
 static void wrap_at(const char *text,int x,int y,int width,uint8_t col,uint8_t lines) {
     uint16_t pos=0,len=(uint16_t)strlen(text);
@@ -370,6 +387,39 @@ static void wrap_at(const char *text,int x,int y,int width,uint8_t col,uint8_t l
         draw_line(text,line,x,y,col);
         pos=line.next;y+=11;
     }
+}
+static const char *document_body(void) {
+    return screen==SCREEN_GUIDE?guide_body(guide_topic):PI84_RELEASE_CHANGES;
+}
+static void draw_document(void) {
+    bool guide=screen==SCREEN_GUIDE;
+    const char *body=document_body();
+    uint16_t max=document_max_scroll(body,char_width);
+    if(doc_scroll>max)doc_scroll=max;
+    header(guide?"User guide":"Latest update");
+    if(guide){
+        text_at(guide_title(guide_topic),12,37,COLOR_FOCUS);
+        char page[14];snprintf(page,sizeof page,"%u/%u",(unsigned)guide_topic+1,(unsigned)guide_count());
+        text_at(page,308-(int)gfx_GetStringWidth(page),37,COLOR_MUTED);
+        text_at("LEFT/RIGHT: change topic",12,51,COLOR_MUTED);
+    }else{
+        text_at("Pi84 v" PI84_VERSION_STR "  |  " PI84_RELEASE_DATE,12,37,COLOR_FOCUS);
+        text_at("Changes since v" PI84_PREVIOUS_VERSION,12,51,COLOR_MUTED);
+    }
+    rounded(6,65,308,145,COLOR_AI);
+    uint16_t pos=0,len=(uint16_t)strlen(body),line_num=0;
+    while(pos<len&&line_num<doc_scroll+DOCUMENT_LINES){
+        line_t l=text_line(body,len,pos,DOCUMENT_WIDTH,char_width);
+        if(l.next<=pos)break;
+        if(line_num>=doc_scroll)draw_line(body,l,12,72+(line_num-doc_scroll)*11,COLOR_WHITE);
+        line_num++;pos=l.next;
+    }
+    if(max){
+        rect(307,69,3,136,COLOR_INPUT);
+        uint16_t thumb=(uint16_t)(136UL*DOCUMENT_LINES/(max+DOCUMENT_LINES));
+        rect(307,69+(int)((uint32_t)(136-thumb)*doc_scroll/max),3,thumb,COLOR_FOCUS);
+    }
+    text_at(max?"UP/DOWN: scroll   CLEAR: back":"CLEAR: back",12,225,COLOR_MUTED);
 }
 static void draw_pref(void) {
     header("AI settings");
@@ -549,6 +599,7 @@ static void draw(void) {
         case SCREEN_LIVE:draw_live();break;
         case SCREEN_TOKEN:draw_token();break;
         case SCREEN_UPDATE:draw_update();break;
+        case SCREEN_GUIDE:case SCREEN_RELEASE_NOTES:draw_document();break;
     }
     gfx_SwapDraw();
     dirty=false;last_draw=clock();
@@ -975,7 +1026,7 @@ static void press(kb_lkey_t key) {
                 if(queue_packet(P_CANCEL,active_id,NULL,0)) job_failure("Cancelled");
                 else note("USB busy - press CLEAR again");
             } else if(photo_attached) drop_photo();
-            else {screen=SCREEN_MENU;menu_from_edit=false;menu_select=8;}
+            else {screen=SCREEN_MENU;menu_from_edit=false;menu_select=MENU_EXIT;}
         } else if(key==kb_KeyEnter&&job==JOB_NONE) {
             if(selection==0) {
                 if(modern&&prefs.model!=1)note("Switch to Qwen for camera");
@@ -990,7 +1041,7 @@ static void press(kb_lkey_t key) {
         else if(key==kb_KeyDown&&menu_select<MENU_COUNT-1)menu_select++;
         else if(key==kb_KeyClear||key==kb_KeyMode){screen=menu_from_edit?SCREEN_EDIT:SCREEN_CHAT;menu_from_edit=false;}
         else if(key==kb_KeyEnter&&job==JOB_NONE) {
-            if(menu_from_edit&&(menu_select<3||menu_select>5)){note("Close editor first");return;}
+            if(menu_from_edit&&(menu_select<3||(menu_select>5&&menu_select!=8&&menu_select!=9))){note("Close editor first");return;}
             if(menu_select==0)screen=SCREEN_INFO;
             else if(menu_select==1){if(begin(P_SETUP,NULL,0,JOB_OTHER)){screen=SCREEN_INFO;note("Starting setup");}}
             else if(menu_select==2&&modern&&!photo_attached&&!menu_from_edit)go_list(0);
@@ -1001,7 +1052,17 @@ static void press(kb_lkey_t key) {
                 if(photo_attached||menu_from_edit){note("Close editor first");return;}
                 if(begin(P_NEW_CHAT,NULL,0,modern?JOB_PAGE:JOB_OTHER)){count=0;scroll=0;follow=true;screen=SCREEN_CHAT;menu_from_edit=false;}
             } else if(menu_select==7){update_auto_blocked=false;update_wait_restart=false;check_update(true);}
-            else if(menu_select==8)exiting=true;
+            else if(menu_select==8){guide_topic=0;doc_scroll=0;notice[0]=0;screen=SCREEN_GUIDE;}
+            else if(menu_select==9){doc_scroll=0;notice[0]=0;screen=SCREEN_RELEASE_NOTES;}
+            else if(menu_select==MENU_EXIT)exiting=true;
+        }
+    } else if(screen==SCREEN_GUIDE||screen==SCREEN_RELEASE_NOTES) {
+        if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_MENU;doc_scroll=0;}
+        else if(screen==SCREEN_GUIDE&&(key==kb_KeyLeft||key==kb_KeyRight)){
+            if(key==kb_KeyLeft&&guide_topic){guide_topic--;doc_scroll=0;}
+            else if(key==kb_KeyRight&&guide_topic+1<guide_count()){guide_topic++;doc_scroll=0;}
+        }else if(key==kb_KeyUp||key==kb_KeyDown){
+            doc_scroll=document_move(doc_scroll,key==kb_KeyUp?-1:1,document_max_scroll(document_body(),char_width));
         }
     } else if(screen==SCREEN_UPDATE) {
         if(key==kb_KeyClear||(key==kb_KeyEnter&&job==JOB_NONE&&!update_wait_restart)){
@@ -1084,7 +1145,7 @@ static void press(kb_lkey_t key) {
     } else if(screen==SCREEN_EDIT) {
         if(key==kb_KeyEnter) send_input();
         else if(key==kb_KeyClear){if(photo_attached) drop_photo();screen=rename_id?SCREEN_LIST:SCREEN_CHAT;rename_id=edit_id=0;edit_photo=false;}
-        else if(key==kb_KeyMode&&modern&&!rename_id&&!edit_id){screen=SCREEN_MENU;menu_from_edit=true;menu_select=3;menu_top=0;}
+        else if(key==kb_KeyMode&&!rename_id&&!edit_id){screen=SCREEN_MENU;menu_from_edit=true;menu_select=3;menu_top=0;}
         else if(key==kb_KeyLeft){if(cursor) cursor--;}
         else if(key==kb_KeyRight){if(cursor<input_len)cursor++;}
         else if(key==kb_KeyUp)cursor=0;

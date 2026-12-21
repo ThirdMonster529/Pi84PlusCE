@@ -1,12 +1,14 @@
-# Pi84 v0.3.1 OTA repair validation
+# Pi84 v0.3.2 validation
 
 ## Passed on development host
 
 - CE C/C++ Toolchain v15.0 compiled actual P84A, P84B and PI84 .8xp files.
   Both payloads fit the linker static-memory allocation and the bounded release
   format. Upstream assembly .note.GNU-stack warnings do not prevent linking.
-- **46 host tests passed**: all 33 v0.3.0 regressions plus 13 OTA repair tests.
+- **49 host tests passed**: all 46 v0.3.1 regressions plus 3 documentation/layout tests.
   They include:
+  - Twelve offline guide topics, conservative fixed-width wrap measurement, bounded scroll movement, and generated release notes/version/date consistency.
+  - The acknowledged OTA test now requests the actual v0.3.2 payload from a simulated v0.3.1 calculator. All core OTA implementation files are byte-for-byte unchanged from v0.3.1.
   - Complete receiver-paced transfer of the actual compiled calculator payload
     over a Linux PTY with actual C slot storage functions compiled against the
     host mock fileioc. No data before begin ACK; every chunk offset and byte
@@ -32,7 +34,7 @@ The prior log did not contain calculator-side write/archive diagnostics; the
 exact original hardware failure is unconfirmed. The new flow fixes observed
 protocol and observability weaknesses, not a proven physical root cause.
 
-The physical TI-84 Plus CE (OS 5.2.2), archive garbage collection, fileioc
+The physical title bar, guide and release notes UI are not rendered on a real TI here. The physical TI-84 Plus CE (OS 5.2.2), archive garbage collection, fileioc
 allocation, real USB transport/re-enumeration, Cesium/CEAshell relaunch and
 actual free RAM still need hardware testing. A host mock does not establish
 hardware compatibility. Real Pi Zero W installation, Wi-Fi/iPhone portal,
@@ -42,6 +44,6 @@ compiled/linked against Bookworm TiLP libraries in the previous release but
 has not been tested with a physical calculator. Native auto writes remain
 opt-in. No credentials/private signing keys are included.
 
-To test: back up the calculator, locally upgrade Pi bootstrap/runtime to v0.3.1,
-get v0.3.1 running on the calculator (manual sideload once if legacy OTA fails),
-then publish a controlled higher signed version and watch the real logs.
+To test: back up the calculator, keep the v0.3.1 calculator app installed,
+locally upgrade only the Pi to v0.3.2, then watch real transfer/confirmation logs.
+A separate signed GitHub test requires the pinned public key and signed release assets.
