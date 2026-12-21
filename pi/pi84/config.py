@@ -12,7 +12,9 @@ DEFAULTS = {**DEFAULT, "api_key": "", "camera_width": 4608,
             "camera_height": 2592, "camera_autofocus": True,
             "setup_ssid": DEFAULT_SETUP_SSID, "setup_password": DEFAULT_SETUP_PASSWORD,
             "serial_port": "", "wlan": "wlan0", "setup_after": 30,
-            "native_usb": False, "camera_utility": "", "camera_index": 0}
+            "native_usb": False, "camera_utility": "", "camera_index": 0,
+            "provider": "groq", "provider_profiles": {}, "instructions": "",
+            "smart_context": True, "context_chars": 4500, "auto_titles": True}
 
 # Store the baseline used by the previous runtime, not the user's secret
 # values. Only settings still matching an old shipped default are migrated.

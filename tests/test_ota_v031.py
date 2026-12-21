@@ -119,7 +119,7 @@ class CalcOTATests(unittest.TestCase):
     def test_full_transfer_commit_and_reconnect_confirmation(self):
         with tempfile.TemporaryDirectory() as d:
             with PTY(d) as link:
-                record=self.request(link,running=VERSION-1)
+                record=self.request(link,running=version_number(json.loads((ROOT/"calculator/release_notes.json").read_text())["previous"]))
                 # Sender MUST not transmit data before destination allocation ack.
                 with self.assertRaises(AssertionError):link.receive(p.UPDATE_DATA,9,.15)
                 self.transfer(link,record)

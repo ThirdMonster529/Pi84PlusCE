@@ -7,6 +7,7 @@ import threading
 import time
 
 from .groq import verify
+from . import providers
 from .portal import IP, Portal
 
 LOG = logging.getLogger("pi84.network")
@@ -48,6 +49,8 @@ class Network:
         self.recheck=threading.Event()
         self.submissions = queue.Queue(maxsize=1)
         self.portal = None
+        self.dashboard = None
+        self.saved_requests = queue.Queue(maxsize=1)
         self.dns = None
         self.setup_error = ""
         self.thread = threading.Thread(target=self.run, name="network", daemon=True)
@@ -100,6 +103,71 @@ class Network:
                     "--rescan", "yes", timeout=8, check=False)
         return list(dict.fromkeys(split_nm(line)[0] for line in result.stdout.splitlines()
                                   if line and split_nm(line)[0] not in ("", self.cfg.get("setup_ssid"))))[:60]
+
+    def wifi_info(self, scan=False):
+        # nmcli escapes colons and backslashes; never expose passwords.
+        result=nm("-t","-f","IN-USE,SSID,SIGNAL,SECURITY","dev","wifi","list","ifname",self.wlan,
+                  "--rescan","yes" if scan else "no",timeout=8,check=False)
+        seen={}
+        for line in result.stdout.splitlines():
+            fields=split_nm(line)
+            if len(fields)!=4 or not fields[1]:continue
+            active,ssid,signal,security=fields
+            try: signal=max(0,min(100,int(signal)))
+            except ValueError:signal=0
+            if ssid not in seen or active=="*" or (not seen[ssid][0] and signal>seen[ssid][2]):
+                seen[ssid]=(active=="*",ssid,signal,security)
+        return sorted(seen.values(),key=lambda x:(not x[0],-x[2],x[1]))[:60]
+
+    def saved_wifi(self):
+        result=nm("-t","-f","UUID,TYPE,NAME","con","show",timeout=6,check=False)
+        import uuid
+        rows=[]
+        for line in result.stdout.splitlines():
+            fields=split_nm(line)
+            if len(fields)!=3 or fields[1] not in ("wifi","802-11-wireless") or fields[2]==PROFILE:continue
+            try:
+                if str(uuid.UUID(fields[0]))!=fields[0]:continue
+            except ValueError:continue
+            rows.append((fields[0],fields[2]))
+        return rows[:60]
+
+    def request_saved(self, profile):
+        if profile not in {r[0] for r in self.saved_wifi()}:
+            raise ValueError("Saved Wi-Fi profile no longer exists.")
+        if (self.cfg.path.parent/"ota-pending.json").exists():
+            raise ValueError("Wait for OTA verification before switching networks.")
+        try:self.saved_requests.put_nowait(profile)
+        except queue.Full:raise ValueError("A network change is already queued.") from None
+
+    def dashboard_address(self):
+        # Bind only to the current station IPv4, never wildcard/AP.
+        if not self.station():raise ValueError("Connect to regular Wi-Fi first.")
+        result=nm("-t","-g","IP4.ADDRESS","dev","show",self.wlan,timeout=5,check=False)
+        import ipaddress
+        for line in result.stdout.splitlines():
+            try:
+                ip=ipaddress.IPv4Interface(line).ip
+                if not ip.is_loopback and not ip.is_unspecified and str(ip)!=IP:return str(ip)
+            except ValueError:pass
+        raise ValueError("No station IPv4 address.")
+
+    def open_dashboard(self):
+        from .dashboard import Dashboard
+        addr=self.dashboard_address()
+        with self.lock:
+            if self.state=="SETUP":raise ValueError("Exit setup first.")
+            if self.dashboard and self.dashboard.address==addr and not self.dashboard.expired():
+                return self.dashboard.info()
+        self.close_dashboard()
+        candidate=Dashboard(self.cfg,self,addr)
+        with self.lock:self.dashboard=candidate
+        return candidate.info()
+
+    def close_dashboard(self):
+        with self.lock:
+            old,self.dashboard=self.dashboard,None
+        if old:old.stop()
 
     def submit(self, form):
         try:
@@ -170,7 +238,7 @@ class Network:
             self.setup_error = "Could not join the network. Verify the password and use 2.4 GHz Wi-Fi."
             return False
         # Keep successfully joined profile. Persist key/model only after connecting.
-        self.cfg.update(api_key=form["key"], model=form["model"])
+        if not form.get("keep_provider"):self.cfg.update(api_key=form["key"], model=form["model"], provider="groq")
         return True
 
     def run(self):
@@ -187,7 +255,19 @@ class Network:
                     want_setup = True
                     self.setup_error = ""
                 try:
+                    if self.dashboard and self.dashboard.expired():self.close_dashboard()
+                    if not want_setup:
+                        try: selected=self.saved_requests.get_nowait()
+                        except queue.Empty:selected=None
+                        if selected:
+                            self.close_dashboard()
+                            self.set("BOOT","Switching saved Wi-Fi")
+                            try:nm("con","up","uuid",selected,"ifname",self.wlan,timeout=26)
+                            except (RuntimeError,OSError,subprocess.SubprocessError):LOG.warning("Saved Wi-Fi switch failed")
+                            next_verify=0
+                            deadline=time.monotonic()+int(self.cfg.get("setup_after"))
                     if want_setup:
+                        self.close_dashboard()
                         if not self.portal:
                             self.set("BOOT", "Starting setup")
                             self.start_ap()
@@ -207,20 +287,22 @@ class Network:
                     if self.station():
                         deadline = time.monotonic() + int(self.cfg.get("setup_after"))
                         if time.monotonic() >= next_verify:
-                            result = verify(self.cfg.get("api_key"), self.cfg.get("model"))
+                            result = verify(self.cfg.get("api_key"), self.cfg.get("model")) if providers.profile(self.cfg).provider=="groq" else providers.verify(self.cfg)
                             next_verify = time.monotonic() + 60
                             if result == "ready":
-                                self.set("READY", "Groq ready")
+                                self.set("READY", providers.profile(self.cfg).label+" ready")
                             elif result == "key":
-                                self.setup_error = "Enter a valid Groq API key."
-                                want_setup = True
+                                # Wi-Fi works even without a provider. Keep station mode so
+                                # the physical calculator can open the HTTPS dashboard.
+                                self.set("OFFLINE","Configure API key in local dashboard")
                             elif result == "model":
                                 self.set("OFFLINE","Model unavailable - select another")
                             else:
-                                self.set("OFFLINE", "Groq unavailable")
+                                self.set("OFFLINE", "AI provider unavailable")
                                 next_verify = time.monotonic() + 15
                         self.stop_event.wait(2)
                     else:
+                        self.close_dashboard()
                         next_verify = 0
                         self.set("OFFLINE", "Searching Wi-Fi")
                         if time.monotonic() >= deadline:
@@ -236,6 +318,7 @@ class Network:
                             pass
                     self.stop_event.wait(5)
         finally:
+            self.close_dashboard()
             if self.portal or self.dns or want_setup:
                 try:
                     self.stop_ap()

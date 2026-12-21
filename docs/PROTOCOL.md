@@ -186,3 +186,31 @@ rejects pending OTA probation, a duplicate/pending power action and
 invalid payloads. Linux PID 1 schedules an orderly action four seconds
 later; DONE means the request was scheduled, not that shutdown is complete.
 The calculator requires a confirmation with Cancel selected by default.
+
+## v0.4.0 additions
+
+Existing packet types, preference wire, feature bits 0–2, OTA CRC and signed
+manifest format remain compatible. Feature bit 3 advertises tools. Newer
+calculator apps hide tools on older Pi runtimes.
+
+- Request 27 TOOL_LIST: u8 category, u16 page, optional <=100 ASCII search
+  characters (only category 3). Categories 0 nearby Wi-Fi, 1 saved Wi-Fi,
+  2 favorites, 3 search, 4 gallery, 5 dashboard, 6 providers, 7 instructions.
+- Response 156 TOOL_BEGIN: u8 category, u16 page, u8 more. Response 157
+  TOOL_ROW: u32 id, u32 auxiliary, title (max 40) + newline + detail
+  (max 78). Up to six rows. Response 158 TOOL_TEXT: bounded ASCII <=480,
+  used for dashboard credentials, instruction editor, favorite text.
+- Request 28 TOOL_ACTION: u8 action plus data. 1 saved profile index u32
+  (session cache validated against NetworkManager), 2 fetch favorite u32,
+  3 save favorite body <=480, 4 delete favorite u32, 5 photo (chat u32,
+  message u32) with ordinary preview frames, 6 provider selection u8,
+  7 save custom instructions <=480, 8 close dashboard (no body).
+- Response 159 PROVIDER_STATE: u8 vision-enabled then provider/model label
+  ASCII. Existing PREF_STATE model index 2 means custom; active custom
+  token/length settings can be saved without selecting a different provider.
+- Response 160 QUOTA_STATE: five u32 values (request remaining/limit,
+  token remaining/limit, snapshot age seconds); 0xffffffff means absent.
+- Request 29 ROLLBACK: empty body. The updated stable bootstrap stages only
+  the previously recorded installed runtime and requires existing restart
+  ACK phase 4. With the old bootstrap, respond with clear upgrade-required
+  information. No lower calculator binary is sent.

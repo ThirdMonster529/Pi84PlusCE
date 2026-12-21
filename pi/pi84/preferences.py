@@ -13,7 +13,7 @@ WIRE = struct.Struct("<BBHB")
 
 def read(cfg):
     values = cfg.snapshot()
-    model = values["model"]
+    model = values["model"] if values.get("provider","groq")=="groq" else values.get("provider_profiles",{}).get(values["provider"],{}).get("model","")
     effort = values.get("reasoning_effort", "low")
     if effort not in EFFORTS or (model != QWEN and effort == "none"):
         effort = "low"
@@ -26,7 +26,7 @@ def read(cfg):
 
 def encode(cfg):
     s = read(cfg)
-    return WIRE.pack(MODELS.index(s["model"]) if s["model"] in MODELS else 2,
+    return WIRE.pack(MODELS.index(s["model"]) if s["model"] in MODELS and cfg.snapshot().get("provider","groq")=="groq" else 2,
                      EFFORTS.index(s["reasoning_effort"]), s["max_completion_tokens"],
                      LENGTHS.index(s["response_length"]))
 

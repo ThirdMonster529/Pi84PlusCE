@@ -1,4 +1,4 @@
-# Pi84 signed over-the-air updates (v0.3.4)
+# Pi84 signed over-the-air updates (v0.4.0)
 
 ## What happens automatically
 
@@ -14,7 +14,7 @@ The GitHub repository is not itself trusted to run code. The private signing key
 
 ## Initial installation (one time)
 
-Use the v0.3.4 package, not the earlier v0.1.0 build. On the calculator transfer **clibs.8xg**, the new **PI84.8xp launcher**, and **P84A.8xp initial app**. Do NOT need to transfer P84B initially; the OTA mechanism will create it. Both P84A and P84B are included for release building. Launch PI84 from Cesium or CEAshell. OS 5.2.2 supports native programs; you already have the relevant shells. The new PI84 file replaces the old direct chat application. Back up your calculator first.
+Use the v0.4.0 package, not the earlier v0.1.0 build. On the calculator transfer **clibs.8xg**, the new **PI84.8xp launcher**, and **P84A.8xp initial app**. Do NOT need to transfer P84B initially; the OTA mechanism will create it. Both P84A and P84B are included for release building. Launch PI84 from Cesium or CEAshell. OS 5.2.2 supports native programs; you already have the relevant shells. The new PI84 file replaces the old direct chat application. Back up your calculator first.
 
 Install the Pi side using the README. Wi-Fi/API settings remain in /var/lib/pi84 and NetworkManager profiles; the old runtime is not overwritten.
 
@@ -50,7 +50,7 @@ The optional GitHub Actions build and protected release workflow is documented i
 When changing Pi84:
 
 1. Edit source files as usual.
-2. Increment the version string in `pi/pi84/__init__.py` — e.g. change 0.3.4 to 0.3.5. Also update calculator/release_notes.json with the same version, previous version, ISO date and changes. Use numeric major.minor.patch with each component <= 255.
+2. Increment the version string in `pi/pi84/__init__.py` — e.g. change 0.4.0 to 0.4.1. Also update calculator/release_notes.json with the same version, previous version, ISO date and changes. Use numeric major.minor.patch with each component <= 255.
 3. Build both calculator slots and the matching Pi runtime with CEdev v15.0 available on PATH:
 
    ```bash
@@ -65,7 +65,7 @@ When changing Pi84:
    python3 tools/sign_release.py /path/to/pi84-private.pem
    ```
 
-5. Create a GitHub **Release**, not just a Git commit, with a tag that matches the version exactly (e.g. **v0.3.3**). Upload all three files generated in the `publish/` folder as release assets:
+5. Create a GitHub **Release**, not just a Git commit, with a tag that matches the version exactly (e.g. **v0.4.0**). Upload all three files generated in the `publish/` folder as release assets:
 
    - pi84-manifest.json
    - pi84-manifest.sig
@@ -83,7 +83,7 @@ When changing Pi84:
 
 7. Connect/open the existing calculator app (or leave it open through Pi startup). When the backend is online, it automatically checks for the newer slot; **MODE → Check calculator update** first compares against the installed Pi release; if current, it checks GitHub immediately. The Pi bootstrap stages only an authenticated release, waits for the calculator restart acknowledgement, stops the backend, activates the staged version and starts probation. The calculator waits for the new local version and retries after probation. This requires the v0.3.1 bootstrap and calculator code, not just a newer runtime from GitHub.
 
-The package ships an unsigned runtime archive for v0.3.4. For a local calculator OTA test, upgrade only the Pi to v0.3.4 and keep the calculator running v0.3.3. For a signed GitHub test, leave both at v0.3.3, configure the repository and pinned public key if not already configured, sign the supplied v0.3.4 runtime with your existing private key, publish it under the exact tag v0.3.4, and check for an update. Do not publish unsigned assets as a trusted update or change the pinned key casually.
+The package ships an unsigned runtime archive for v0.4.0. For a local calculator OTA test, upgrade only the Pi to v0.4.0 and keep the calculator running v0.3.4. For a signed GitHub test, leave both at v0.3.4, configure the repository and pinned public key if not already configured, sign the supplied v0.4.0 runtime with your existing private key, publish it under the exact tag v0.4.0, and check for an update. Do not publish unsigned assets as a trusted update or change the pinned key casually.
 
 ## Recovery and diagnostics
 
@@ -183,4 +183,35 @@ installed bootstrap is not self-updated from a runtime archive.
 
 ## Visible version and release history
 
-The v0.3.4 app uses the compile-time version in the top bar, not the Pi runtime version. The offline User guide and Latest update screens are available from MODE. Latest update is the release metadata built into that calculator binary; it does not require a GitHub connection.
+The v0.4.0 app uses the compile-time version in the top bar, not the Pi runtime version. The offline User guide and Latest update screens are available from MODE. Latest update is the release metadata built into that calculator binary; it does not require a GitHub connection.
+
+
+## v0.4.0 manual rollback (optional stable bootstrap upgrade)
+
+An existing v0.3.4 bootstrap can install v0.4.0 over signed OTA as usual.
+It **cannot** process the new deliberate rollback request until upgraded
+locally; automatic probation rollback still works. Stable bootstrap code is
+intentionally outside the signed runtime archive. Obtain the v0.4.0 source
+from this repository's reviewed release tag, transfer it to the Pi if needed,
+and from that source directory run:
+
+    sudo bash pi/upgrade-bootstrap.sh
+
+If v0.4.0 has already been installed over OTA, and you still have the known
+working v0.3.4 runtime retained on your Pi:
+
+    sudo bash pi/upgrade-bootstrap.sh --previous 0.3.4
+
+Only do this with a trusted, retained runtime. The script validates the
+previous path/ownership and preserves a backup of the existing bootstrap.
+It does not replace your running runtime, signing public key, conversations,
+API credentials or NetworkManager profiles. Do not run during probation.
+
+Then select MODE > Rollback update and confirm. The updated bootstrap selects
+only the previously recorded root-owned runtime, self-tests it, waits for the
+calculator restart ACK and activates it with probation. It blocks automatic
+reinstallation of the rolled-back version until a strictly newer signed
+release appears. To use the older calculator binary, exit and hold 2nd while
+launching PI84. The calculator deliberately does not automatically install a
+lower-version program. Older Pi runtimes ignore newly introduced provider and
+favorite settings while leaving them on disk.
