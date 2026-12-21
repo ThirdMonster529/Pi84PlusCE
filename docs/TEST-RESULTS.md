@@ -1,7 +1,8 @@
 # Pi84 v0.4.7 candidate host validation — 2026-12-21
 
 - 24 isolated security tests passed using real OpenSSL ephemeral Ed25519 keys, inert fixtures, and mocked HTTP. Rejection checks include corrupt signatures and archives, foreign signing keys, signed downgrades, tampered failed-release records, unsigned cache files, links, malformed manifests, changed staged files, and altered manual assets. Tests preserve the running runtime.
-- Candidate Python self-test and shell syntax checks pass. Locally available calculator binaries were v0.4.6; this is **not** a locally rebuilt v0.4.7 firmware test. CEdev and pyserial are not available in the local executor. Full CEdev and serial/PTY regressions must run in unsigned CI, and real Pi/TI tests remain outstanding.
+- [Unsigned CI build 33](https://github.com/ThirdMonster529/Pi84PlusCE/actions/runs/50924360813) used pinned CEdev v15.0 and rebuilt both slots, launcher, updater and runtime; all **139 automated tests passed**, including the 115 existing regression tests and 24 security tests. The v0.4.7 runtime self-test and shell syntax checks passed. The release job was skipped.
+- The downloaded artifact SHA-256 matches GitHub’s reported digest, `6d7e268556402278abb64a6d6f44b2cfb093d81eefa7ca00bd5efc0f65737908`. All eight package checksums and the manifest/runtime matching check passed; generated assets were synchronized to the candidate source. Real Pi/TI hardware tests and a real signed-network transition remain outstanding.
 - No production key or release publishing was used.
 
 # Pi84 v0.4.6 validation — 2026-12-21
