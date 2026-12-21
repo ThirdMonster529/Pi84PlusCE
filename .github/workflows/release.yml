@@ -44,7 +44,7 @@ jobs:
           "$RUNNER_TEMP/pi84-venv/bin/python" -m pip install --disable-pip-version-check \
             'pyserial==3.5' 'requests==2.34.2' 'Pillow==13.0.0'
           echo "$RUNNER_TEMP/pi84-venv/bin" >> "$GITHUB_PATH"
-      - name: Compile A/B slots, launcher and runtime
+      - name: Compile A/B slots, launcher, updater and runtime
         run: python tools/build_release.py
       - name: Run regression tests and runtime self-test
         shell: bash
@@ -58,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ci-release
-          cp release/P84A.8xp release/P84B.8xp release/PI84.8xp release/clibs.8xg release/pi84-runtime.tar.gz ci-release/
+          cp release/P84A.8xp release/P84B.8xp release/PI84.8xp release/P84UPD.8xp release/clibs.8xg release/pi84-runtime.tar.gz ci-release/
           cp docs/RELEASE-SUMMARY.md ci-release/release-notes.md
           PYTHONPATH=pi python - <<'PY'
           import hashlib, json
@@ -77,7 +77,7 @@ jobs:
           read_manifest(encoded)
           (out/"pi84-manifest.json").write_bytes(encoded)
           PY
-          (cd ci-release && sha256sum P84A.8xp P84B.8xp PI84.8xp clibs.8xg pi84-runtime.tar.gz pi84-manifest.json release-notes.md > SHA256SUMS)
+          (cd ci-release && sha256sum P84A.8xp P84B.8xp PI84.8xp P84UPD.8xp clibs.8xg pi84-runtime.tar.gz pi84-manifest.json release-notes.md > SHA256SUMS)
       - name: Upload tested unsigned package
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
@@ -188,11 +188,11 @@ jobs:
           tag="v$PI84_VERSION"
           gh release create "$tag" ci-release/pi84-manifest.json ci-release/pi84-manifest.sig \
             ci-release/pi84-runtime.tar.gz ci-release/P84A.8xp ci-release/P84B.8xp \
-            ci-release/PI84.8xp ci-release/clibs.8xg \
+            ci-release/PI84.8xp ci-release/P84UPD.8xp ci-release/clibs.8xg \
             --repo "$GH_REPO" --target "$GITHUB_SHA" --title "Pi84 $tag" \
             --notes-file ci-release/release-notes.md --draft
           # A failed asset upload must leave a draft, not an incomplete Latest.
           gh release view "$tag" --repo "$GH_REPO" --json assets --jq '.assets[].name' | sort > "$RUNNER_TEMP/pi84-assets"
-          printf '%s\n' P84A.8xp P84B.8xp PI84.8xp clibs.8xg pi84-manifest.json pi84-manifest.sig pi84-runtime.tar.gz | sort > "$RUNNER_TEMP/pi84-expected-assets"
+          printf '%s\n' P84A.8xp P84B.8xp PI84.8xp P84UPD.8xp clibs.8xg pi84-manifest.json pi84-manifest.sig pi84-runtime.tar.gz | sort > "$RUNNER_TEMP/pi84-expected-assets"
           diff -u "$RUNNER_TEMP/pi84-expected-assets" "$RUNNER_TEMP/pi84-assets"
           gh release edit "$tag" --repo "$GH_REPO" --draft=false --latest

@@ -4,6 +4,7 @@
 #include <srldrvce.h>
 #include <fileioc.h>
 #include "slots.h"
+#include "handoff.h"
 #include "version.h"
 #include <usbdrvce.h>
 #include <stdint.h>
@@ -131,24 +132,18 @@ static usb_device_t pending_device;
 static uint8_t serial_buffer[4096], tx_buf[P_FRAME];
 static uint16_t tx_len, tx_pos;
 static parser_t parser;
-static bool update_checked=false,update_install=false;
-static bool update_capable, update_flow, update_manual, update_verified, update_wait_restart;
-static bool stored_slot_ready, launch_stored;
+static bool update_checked=false,launch_updater=false,dedicated_capable=false;
+static bool update_capable, update_flow, update_manual, update_wait_restart;
 static bool update_auto_blocked, report_confirmed, update_signal_pending;
 static uint8_t update_signal[113], update_signal_len;
 static uint16_t update_signal_id;
 static uint8_t receipt_state,receipt_slot;
 static uint32_t receipt_version;
-static clock_t last_report, first_status;
-static uint8_t update_handle=0;
-static uint16_t update_received=0;
-static uint32_t update_crc;
-static slot_record update_record;
-#define INACTIVE_SLOT (1-PI84_SLOT)
+static clock_t last_report;
 static uint8_t rx_buf[512];
 
 static bool elapsed(clock_t then, unsigned long ms) {
-    return (uint32_t)(clock()-then) >= (uint32_t)((ms*CLOCKS_PER_SEC)/1000UL);
+    return (uint32_t)(clock()-then) >= (uint32_t)((ms/1000UL)*CLOCKS_PER_SEC+(ms%1000UL)*CLOCKS_PER_SEC/1000UL);
 }
 static void text_at(const char *s,int x,int y,uint8_t color) {
     gfx_SetTextFGColor(color); gfx_PrintStringXY(s,x,y);
@@ -781,23 +776,10 @@ static void draw_update(void) {
     char line[64];
     snprintf(line,sizeof line,"Calculator: v%s / slot %c",PI84_VERSION_STR,'A'+PI84_SLOT);
     text_at(line,12,38,COLOR_MUTED);
-    if(update_record.version>PI84_VERSION) {
-        snprintf(line,sizeof line,"Available: v%u.%u.%u / slot %c",
-          (unsigned)(update_record.version>>16),(unsigned)((update_record.version>>8)&255),
-          (unsigned)(update_record.version&255),'A'+INACTIVE_SLOT);
-        text_at(line,12,55,COLOR_WHITE);
-        if(update_record.size){
-            uint16_t progress=update_received>update_record.size?update_record.size:update_received;
-            rect(12,82,296,12,COLOR_INPUT);
-            rect(12,82,(int)((uint32_t)progress*296/update_record.size),12,COLOR_FOCUS);
-            snprintf(line,sizeof line,"%u / %u bytes",(unsigned)progress,(unsigned)update_record.size);
-            text_at(line,12,103,COLOR_WHITE);
-        }
-    }
     wrap_at(notice[0]?notice:"Checking for updates...",12,128,296,COLOR_WHITE,5);
     if(update_wait_restart)text_at("Waiting for Pi to come back online",12,190,COLOR_MUTED);
     else if(job==JOB_UPDATE)text_at("Do not unplug calculator",12,190,COLOR_MUTED);
-    text_at(stored_slot_ready?"ENTER: launch newer  CLEAR: back":job==JOB_UPDATE?"CLEAR: cancel":update_wait_restart?"CLEAR: return to chat":"ENTER or CLEAR: back",12,223,COLOR_MUTED);
+    text_at(job==JOB_UPDATE?"CLEAR: cancel":update_wait_restart?"CLEAR: return to chat":"ENTER or CLEAR: back",12,223,COLOR_MUTED);
 }
 static void draw_info(void) {
     header("Connection");
@@ -945,10 +927,6 @@ static void save_pref(void) {
     uint8_t b[5]={draft.model,draft.effort,(uint8_t)draft.limit,(uint8_t)(draft.limit>>8),draft.length};
     begin(P_PREF_SET,b,5,JOB_PREF);
 }
-static void abort_update(void) {
-    if(update_handle){ti_Close(update_handle);update_handle=0;ti_DeleteVar(slot_program(INACTIVE_SLOT),OS_TYPE_PROT_PRGM);}
-    update_verified=false;
-}
 static uint32_t read32(const uint8_t *b){return (uint32_t)b[0]|((uint32_t)b[1]<<8)|((uint32_t)b[2]<<16)|((uint32_t)b[3]<<24);}
 static void signal_update(uint8_t phase,uint16_t offset,const char *error) {
     if(!update_flow||!active_id)return;
@@ -961,22 +939,31 @@ static void signal_update(uint8_t phase,uint16_t offset,const char *error) {
     }
     update_signal_pending=true;
 }
+static void open_updater(bool manual){
+    if(job!=JOB_NONE){note("Wait for current request");return;}
+    if(photo_attached){note("Discard attached photo before updating");return;}
+    screen=SCREEN_UPDATE;update_auto_blocked=true;update_wait_restart=false;
+    if(!updater_present()){note("Install P84UPD.8xp once using TI Connect CE, then retry.");return;}
+    if(!updater_request(PI84_SLOT,PI84_VERSION,manual)){note("Could not prepare updater handoff. Open P84UPD directly.");return;}
+    launch_updater=true;exiting=true;
+}
 static void check_update(bool manual) {
     rollback_request=false;
-    uint8_t b[6]={PI84_SLOT,(uint8_t)PI84_VERSION,(uint8_t)(PI84_VERSION>>8),(uint8_t)(PI84_VERSION>>16),(uint8_t)(PI84_VERSION>>24),manual?3:1};
-    if(!begin(P_UPDATE_CHECK,b,update_capable?6:5,JOB_UPDATE))return;
-    update_flow=update_capable;update_manual=manual;update_verified=false;stored_slot_ready=false;
-    update_signal_pending=false;
-    update_record=(slot_record){0,0,0};update_received=0;
+    if(manual){open_updater(true);return;}
+    // Only a negotiated metadata probe may run in the large chat program.
+    // Program data is handled by P84UPD after this program has exited.
+    if(!dedicated_capable||!update_capable)return;
+    uint8_t b[6]={PI84_SLOT,(uint8_t)PI84_VERSION,(uint8_t)(PI84_VERSION>>8),(uint8_t)(PI84_VERSION>>16),(uint8_t)(PI84_VERSION>>24),5};
+    if(!begin(P_UPDATE_CHECK,b,6,JOB_UPDATE))return;
+    update_flow=true;update_manual=false;update_signal_pending=false;
     update_checked=true;last_update_check=clock();
-    if(manual||update_wait_restart){screen=SCREEN_UPDATE;note("Checking Pi and calculator versions...");}
 }
 static void job_failure(const char *why) {
     if(job==JOB_TOOL)tool_pending=0;
     if(job==JOB_CAPTURE)gallery_preview=false;
     if(job==JOB_UPDATE){
         signal_update(3,0,why);
-        abort_update();update_auto_blocked=true;update_wait_restart=false;screen=SCREEN_UPDATE;
+        update_auto_blocked=true;update_wait_restart=false;screen=SCREEN_UPDATE;
     }
     if(job==JOB_CHAT) {
         if(count && !messages[count-1].user && messages[count-1].len)
@@ -1005,7 +992,7 @@ static void disconnected(void) {
     if(job!=JOB_NONE) job_failure(job==JOB_UPDATE?"USB disconnected before update completed.":"USB disconnected");
     if(moving)cancel_move();
     move_capable=system_capable=power_capable=system_loaded=tools_capable=custom_vision=false;
-    update_capable=report_confirmed=update_signal_pending=false;
+    update_capable=dedicated_capable=report_confirmed=update_signal_pending=false;
     if(update_wait_restart){screen=SCREEN_UPDATE;note("Pi restarting; waiting for connection...");}
     if(screen==SCREEN_PREVIEW||screen==SCREEN_LIVE) screen=SCREEN_CHAT;
     dirty=true;
@@ -1043,7 +1030,6 @@ static void status_packet(const uint8_t *data,uint16_t n) {
         snprintf(detail,sizeof detail,"%s",desc);
         strcpy(setup_ssid,ssid);strcpy(setup_password,pw);dirty=true;
     }
-    if(!pi_seen)first_status=clock();
     ai_ready=ready;pi_seen=true;last_status=clock();
 }
 static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
@@ -1051,7 +1037,7 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
     if(kind==P_UPDATE_CAPS&&id==0&&n==1&&data[0]==1){update_capable=true;return;}
     if(kind==P_FEATURES&&id==0&&n==1){
         bool move=(data[0]&1)!=0,sys=(data[0]&2)!=0,power=(data[0]&4)!=0;
-        bool tool=(data[0]&8)!=0;
+        bool tool=(data[0]&8)!=0;dedicated_capable=(data[0]&16)!=0;
         if(move_capable!=move||system_capable!=sys||power_capable!=power||tools_capable!=tool){
             move_capable=move;system_capable=sys;power_capable=power;tools_capable=tool;dirty=true;
         }
@@ -1115,6 +1101,9 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
             copy_ascii(notice,sizeof notice,data,n);screen=SCREEN_UPDATE;dirty=true;return;
         }
         if(kind==P_UPDATE_NONE) {
+            if(n==7&&!memcmp(data,"UPDATER",7)){
+                job=JOB_NONE;active_id=0;open_updater(false);return;
+            }
             if(n==7&&!memcmp(data,"RESTART",7)&&update_flow){
                 signal_update(4,0,NULL);update_wait_restart=true;update_auto_blocked=false;
                 update_checked=false;last_update_check=clock();screen=SCREEN_UPDATE;
@@ -1135,45 +1124,8 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
             }
             job=JOB_NONE;active_id=0;dirty=true;return;
         }
-        if(kind==P_UPDATE_BEGIN) {
-            if(n!=11||data[0]!=INACTIVE_SLOT||update_handle||update_verified){job_failure("Invalid update header");return;}
-            update_record.version=read32(data+1);
-            update_record.size=(uint16_t)(data[5]|((uint16_t)data[6]<<8));
-            update_record.crc=read32(data+7);
-            if(update_record.version<=PI84_VERSION||update_record.version>0xffffffUL||update_record.size<4||update_record.size>MAX_PROGRAM){job_failure("Invalid update version/size");return;}
-            screen=SCREEN_UPDATE;update_wait_restart=false;dirty=true;
-            slot_record prior;
-            if(slot_read(INACTIVE_SLOT,&prior)&&prior.version>=update_record.version&&slot_check(INACTIVE_SLOT,&prior)){
-                job_failure("Update already stored and verified. ENTER launches it; CLEAR keeps current slot.");
-                stored_slot_ready=true;return;
-            }
-            if(!slot_invalidate(INACTIVE_SLOT)){job_failure("Cannot clear inactive slot marker");return;}
-            update_handle=slot_prepare(INACTIVE_SLOT,update_record.size);
-            if(!update_handle){job_failure("Not enough free RAM for the complete update. Free RAM, then retry.");return;}
-            update_received=0;update_crc=0xffffffffUL;
-            note("Receiving calculator program...");
-            signal_update(0,0,NULL);
-        } else if(kind==P_UPDATE_DATA) {
-            if(!update_handle||n<3){job_failure("Invalid update chunk");return;}
-            uint16_t offset=(uint16_t)(data[0]|((uint16_t)data[1]<<8));
-            uint16_t amount=n-2;
-            if(offset!=update_received||amount>update_record.size-update_received||
-                (!offset&&(amount<2||data[2]!=0xef||data[3]!=0x7b))||
-                ti_Write(data+2,1,amount,update_handle)!=amount){job_failure("Update write or offset failed");return;}
-            update_crc=crc32_update(update_crc,data+2,amount);update_received+=amount;
-            signal_update(1,update_received,NULL);dirty=true;
-        } else if(kind==P_UPDATE_END) {
-            if(n||!update_handle||update_received!=update_record.size||(update_crc^0xffffffffUL)!=update_record.crc){job_failure("Update length or checksum failed");return;}
-            note("Verifying complete program checksum...");draw();
-            ti_Close(update_handle);update_handle=0;
-            if(!slot_check(INACTIVE_SLOT,&update_record)){job_failure("Update readback failed");return;}
-            last_progress=clock();
-            update_verified=true;note("Program verified. Waiting for commit...");
-            if(update_flow){signal_update(2,update_received,NULL);}
-            else {update_install=true;job=JOB_NONE;active_id=0;exiting=true;}
-        } else if(kind==P_UPDATE_READY) {
-            if(n||!update_flow||!update_verified){job_failure("Unexpected commit authorization");return;}
-            update_install=true;job=JOB_NONE;active_id=0;exiting=true;
+        if(kind==P_UPDATE_BEGIN||kind==P_UPDATE_DATA||kind==P_UPDATE_END||kind==P_UPDATE_READY){
+            job_failure("Program transfer requires P84UPD. Use MODE > Check for update.");
         }
         return;
     }
@@ -1289,7 +1241,7 @@ static void service_usb(void) {
     if(pi_seen && job!=JOB_UPDATE && elapsed(last_status,9000)) {
         pi_seen=ai_ready=false;photo_attached=false;update_checked=false;modern=page_ready=false;
         if(screen==SCREEN_PREVIEW||screen==SCREEN_LIVE) screen=SCREEN_CHAT;
-        strcpy(status,"NO PI");update_capable=report_confirmed=false;move_capable=system_capable=power_capable=system_loaded=tools_capable=custom_vision=false;
+        strcpy(status,"NO PI");update_capable=dedicated_capable=report_confirmed=false;move_capable=system_capable=power_capable=system_loaded=tools_capable=custom_vision=false;
         if(moving)cancel_move();
         if(job!=JOB_NONE) job_failure("Pi stopped responding");
         dirty=true;
@@ -1302,7 +1254,7 @@ static void service_usb(void) {
         uint8_t b[11]={PI84_SLOT};put32(b+1,PI84_VERSION);b[5]=receipt_state;b[6]=receipt_slot;put32(b+7,receipt_version);
         if(queue_packet(P_UPDATE_REPORT,0,b,sizeof b))last_report=clock();
     }
-    if(pi_seen&&(update_capable||elapsed(first_status,1200))&&!update_auto_blocked&&!update_checked&&job==JOB_NONE&&(screen==SCREEN_CHAT||update_wait_restart)&&!photo_attached&&tx_pos==tx_len&&(!last_update_check||elapsed(last_update_check,15000))) check_update(false);
+    if(pi_seen&&dedicated_capable&&update_capable&&!update_auto_blocked&&!update_checked&&job==JOB_NONE&&(screen==SCREEN_CHAT||update_wait_restart)&&!photo_attached&&tx_pos==tx_len&&(!last_update_check||elapsed(last_update_check,15000))) check_update(false);
     if(modern&&pi_seen&&job==JOB_NONE&&tx_pos==tx_len) {
         if(screen==SCREEN_SYSTEM&&system_capable&&elapsed(last_system,3000))request_system();
         else if(screen==SCREEN_LIVE) {
@@ -1585,12 +1537,11 @@ static void press(kb_lkey_t key) {
             doc_scroll=document_move(doc_scroll,key==kb_KeyUp?-1:1,document_max_scroll(document_body(),char_width));
         }
     } else if(screen==SCREEN_UPDATE) {
-        if(stored_slot_ready&&key==kb_KeyEnter){stored_slot_ready=false;launch_stored=true;exiting=true;return;}
         if(key==kb_KeyClear||(key==kb_KeyEnter&&job==JOB_NONE&&!update_wait_restart)){
             if(job==JOB_UPDATE){
                 if(queue_packet(P_CANCEL,active_id,NULL,0))job_failure("Update cancelled. Previous slot retained.");
             }else{
-                update_wait_restart=false;update_auto_blocked=true;stored_slot_ready=false;screen=SCREEN_CHAT;
+                update_wait_restart=false;update_auto_blocked=true;screen=SCREEN_CHAT;
             }
         }
     } else if(screen==SCREEN_PREF) {
@@ -1708,21 +1659,13 @@ static kb_lkey_t read_key(void) {
     for(uint8_t i=0;i<sizeof keys/sizeof keys[0];i++) if(kb_IsDown(keys[i].key)) return keys[i].key;
     return 0;
 }
-static const char *commit_message(uint8_t code){
-    switch(code){
-        case UP_READBACK_FAIL:return "Program readback failed.";
-        case UP_ARCHIVE_FAIL:return "Program archive failed.";
-        case UP_META_FAIL:return "Slot marker write failed.";
-        case UP_META_VERIFY_FAIL:return "Slot marker verification failed.";
-        default:return "Update installation failed.";
-    }
-}
 static void wait_exit_key(void){
     while(read_key()){}
     while(!read_key()){}
     while(read_key()){}
 }
 int main(void) {
+    if(updater_skip_auto())update_auto_blocked=true;
     if(slot_receipt_read(&receipt_state,&receipt_slot,&receipt_version)){
         if(receipt_version>PI84_VERSION&&receipt_state!=UP_COMMITTED){
             update_auto_blocked=true;note("Previous update incomplete. MODE to retry.");
@@ -1747,28 +1690,11 @@ int main(void) {
     }
     if(err==USB_SUCCESS) {disconnected();usb_Cleanup();}
     gfx_End();kb_Reset();
-    if(launch_stored){
-        os_ClrHome();printf("Opening verified slot %c...\n",'A'+INACTIVE_SLOT);
-        int result=os_RunPrgm(slot_program(INACTIVE_SLOT),NULL,0,NULL);
-        printf("Launch error: %d\nPress any key.\n",result);wait_exit_key();
-    } else if(update_install) {
-        os_ClrHome();printf("Installing Pi84 update...\nDo not power off.\n");
-        // Save intent before flash changes. A RAM reset can lose this optional
-        // receipt, but never makes an unverified slot eligible for launch.
-        slot_receipt_write(UP_COMMITTING,INACTIVE_SLOT,update_record.version);
-        uint8_t result=slot_commit_detail(INACTIVE_SLOT,&update_record);
-        slot_receipt_write(result,INACTIVE_SLOT,update_record.version);
-        if(result==UP_COMMITTED) {
-            os_ClrHome();printf("Update installed.\nLaunching slot %c...\n",'A'+INACTIVE_SLOT);
-            // Launch the just-verified payload directly rather than relying on
-            // an older launcher or its recovery key state.
-            int launch=os_RunPrgm(slot_program(INACTIVE_SLOT),NULL,0,NULL);
-            slot_receipt_write(UP_LAUNCH_FAIL,INACTIVE_SLOT,update_record.version);
-            printf("Launch error: %d\nOpen PI84 or P84%c.\nPress any key.\n",launch,'A'+INACTIVE_SLOT);
-        } else {
-            printf("%s\nPrevious slot retained.\nPress any key.\n",commit_message(result));
-        }
-        wait_exit_key();
+    if(launch_updater){
+        os_ClrHome();printf("Opening Pi84 updater...\n");
+        int result=os_RunPrgm(UPDATER_NAME,NULL,0,NULL);
+        updater_clear_request();
+        printf("Updater launch error: %d\nOpen P84UPD in Cesium.\nPress any key.\n",result);wait_exit_key();
     }
     return 0;
 }

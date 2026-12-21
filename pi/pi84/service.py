@@ -188,12 +188,17 @@ class Session:
             slot, running = struct.unpack_from("<BI",frame.payload)
             modern = len(frame.payload)==6
             manual = modern and bool(frame.payload[5]&2)
+            probe = modern and bool(frame.payload[5]&4)
             if not modern:
                 self.ota_journal.running(slot,running)
             LOG.info("Calculator update check: slot %s, running %s, Pi %s%s",
                      "AB"[slot],calc_ota.version_text(running),__version__," (manual)" if manual else "")
             if result == "WAIT":
                 self.emit(p.UPDATE_NONE,req,b"WAIT",cancel)
+            elif probe:
+                # Large app only asks whether its installed Pi has a newer
+                # calculator payload. Never emit a transfer for a probe.
+                self.emit(p.UPDATE_NONE,req,b"UPDATER" if result is not None else b"",cancel)
             elif manual and update_assets.PENDING.exists():
                 self.emit(p.UPDATE_NONE,req,b"WAIT",cancel)
             elif manual:
@@ -436,7 +441,7 @@ class Session:
             self.emit(p.STATUS, payload=self.network.status())
             self.prefs()
             self.emit(p.UPDATE_CAPS,payload=b"\x01")
-            self.emit(p.FEATURES,payload=b"\x0f")
+            self.emit(p.FEATURES,payload=b"\x1f")
             return
         if not self.handshake:
             return

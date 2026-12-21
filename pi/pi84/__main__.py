@@ -29,10 +29,13 @@ def main():
             ti_payload((root/"calculator"/name).read_bytes(),i)
         import base64
         from .native_usb import entries, LIBS
-        from .native_assets import LAUNCHER, CLIBS
+        from .native_assets import LAUNCHER, CLIBS, UPDATER
         from .preferences import DEFAULT, WIRE, decode
         launcher = list(entries(base64.b64decode(LAUNCHER)))
         assert len(launcher)==1 and launcher[0][:2]==("PI84",6)
+        updater = list(entries(base64.b64decode(UPDATER)))
+        assert len(updater)==1 and updater[0][:2]==("P84UPD",6)
+        assert updater[0][2][2:4]==b"\xef\x7b"
         assert {row[0] for row in entries(base64.b64decode(CLIBS))}==set(LIBS)
         assert decode(WIRE.pack(0,1,1024,1))==DEFAULT
         print("Pi84 runtime self-test OK:",__version__)

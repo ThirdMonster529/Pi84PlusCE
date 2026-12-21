@@ -214,3 +214,17 @@ calculator apps hide tools on older Pi runtimes.
   the previously recorded installed runtime and requires existing restart
   ACK phase 4. With the old bootstrap, respond with clear upgrade-required
   information. No lower calculator binary is sent.
+
+
+## v0.4.2 standalone updater
+
+FEATURES (154) adds bit 4 (0x10). The main app uses six-byte UPDATE_CHECK
+with flags 5 (receiver-paced, probe-only) when this bit is advertised;
+flags 7 is also accepted as a probe. A probe returns UPDATE_NONE with
+UPDATER when an installed newer calculator payload exists, WAIT during
+probation or an empty payload when current. The Pi sends no program bytes
+for a probe. The main app launches P84UPD with a local one-shot handoff,
+then the helper uses the existing flags 1/3 transfer and restart
+acknowledgement. On real reconnect the running chat app, never the helper,
+reports its executing version. The signed runtime layout and slot marker
+format remain unchanged.

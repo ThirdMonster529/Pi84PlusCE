@@ -1,3 +1,21 @@
+# Pi84 v0.4.2 validation — 2026-12-21
+
+- CEdev v15.0 built the two actual calculator slots, launcher and standalone
+  P84UPD; the updater is approximately 16 KB compressed and 26 KB code/data,
+  with about 7 KB static RAM. Build budgets cap those sizes at 20,000 bytes,
+  32 KiB and 12 KiB respectively. Shared runtime libraries and OS overhead
+  still affect actual available calculator RAM.
+- 91 automated host tests passed, including a real 0.4.2 binary streamed
+  across Linux PTY and verified/committed using the actual C receiver with
+  simulated variable storage. Additional tests cover insufficient RAM
+  preserving both slots, invalid headers, cancellation, a known stored slot,
+  one-shot handoffs, probe-only updates and the bundled helper file.
+- The runtime self-test validates all bundled calculator file identities.
+  CI must pass before the owner approves the protected signing workflow.
+- Physical TI-84 USB/GraphX, os_RunPrgm handoff, archive garbage collection,
+  and actual free calculator RAM still require a hardware test. No signing
+  key was used locally. Existing installations need a one-time helper transfer.
+
 # Pi84 v0.4.0 validation — 2026-12-20
 
 - CEdev v15.0 built actual P84A/P84B and PI84 files. Both calculator files

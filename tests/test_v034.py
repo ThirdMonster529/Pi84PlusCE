@@ -130,7 +130,7 @@ class SystemTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][-1],"reboot")
     def test_system_and_power_wire(self):
         with tempfile.TemporaryDirectory() as d,patch("pi84.system_info.schedule_power") as power,PTY(d) as link:
-            self.assertEqual(link.receive(p.FEATURES,0).payload,b"\x0f")
+            self.assertEqual(link.receive(p.FEATURES,0).payload,b"\x1f")
             link.send(p.SYSTEM_GET,1)
             f=link.receive(p.SYSTEM_STATE,1);link.receive(p.DONE,1)
             self.assertEqual(len(f.payload),15)
