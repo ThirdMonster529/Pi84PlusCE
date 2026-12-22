@@ -32,7 +32,7 @@ class GuideTests(unittest.TestCase):
     def tearDownClass(cls):cls.temp.cleanup()
     def test_all_topics_have_readable_bounded_documents(self):
         width=self.Width(lambda c:8) # conservative fixed-width glyphs
-        self.assertEqual(self.lib.guide_count(),24)
+        self.assertEqual(self.lib.guide_count(),22)
         titles=set()
         for i in range(self.lib.guide_count()):
             title=self.lib.guide_title(i).decode()

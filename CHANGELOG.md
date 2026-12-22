@@ -1,3 +1,10 @@
+## v0.5.1 — 2026-12-21 (candidate)
+
+- Remove standalone Graph and Brave web search apps, routes and setup; retain saved conversation search.
+- Six-app Home; no new cloud account or search fee.
+- Responsive inline SSH editing with visible normal commands, password-aware masking, bounded nonblocking output, corrected newline handling and scrollback.
+- Reject stale checked submissions when the prompt mode changes. Preserve opt-in loopback SSH, authentication and signed OTA protections.
+
 ## v0.5.0 — Apps & platform (candidate)
 
 Eight-app Home, dedicated AI Chat, independent camera preview, interactive graph, expanded system monitor, optional authenticated local SSH and optional Brave internet search. Existing signed OTA and power safeguards remain; no community plugin runtime. See [platform guide](docs/PLATFORM.md).

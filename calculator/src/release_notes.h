@@ -2,6 +2,6 @@
 #ifndef PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_DATE "2026-12-21"
-#define PI84_PREVIOUS_VERSION "0.4.8"
-#define PI84_RELEASE_CHANGES "- New Home: eight apps with a dedicated AI Chat launcher, Camera, Graph, System, SSH, Web search, Settings and Power.\n\n- Camera preview works independently of the AI model; attach a capture to a vision-capable chat when desired. Graph up to two equations, pan, zoom and trace samples.\n\n- System monitor shows local Wi-Fi IPv4, CPU, RAM, disk, temperature, signal and uptime. Optional local SSH terminal requires the owner's opt-in and Linux login. Web search requires a separately configured Brave Search API token.\n\n- DO NOT POWER OFF during an update. Existing signed OTA, rollback and safe shutdown protections remain. Community plugins are deferred."
+#define PI84_PREVIOUS_VERSION "0.5.0"
+#define PI84_RELEASE_CHANGES "- Simpler six-app Home: AI Chat, Camera, System, SSH, Settings and Power. Web search and the duplicate Graph app have been removed; use the native TI graphing tools.\n\n- SSH: instant local line editing while output arrives, normal commands visible, automatic masking for login and common password prompts, improved newlines and scrollback. MODE masks unusual secret prompts.\n\n- Existing saved chats, camera, system monitor, signed updates and rollback remain. DO NOT POWER OFF during an update."
 #endif

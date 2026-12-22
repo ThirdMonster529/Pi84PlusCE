@@ -24,24 +24,20 @@ def login_user(value):
     return value
 
 def main():
-    import argparse,getpass,tempfile
+    import argparse,tempfile
     from .durability import replace_synced,sync_dir
     p=argparse.ArgumentParser(description="Configure optional Pi84 platform apps locally.")
-    p.add_argument("action",choices=["search","terminal","disable-search","disable-terminal"])
+    p.add_argument("action",choices=["terminal","disable-search","disable-terminal"])
     p.add_argument("user",nargs="?")
     a=p.parse_args()
     if os.geteuid()!=0:p.error("Run with sudo.")
     folder=Path("/var/lib/pi84")
     path=folder/("search-token" if a.action.endswith("search") else "terminal-user")
     if a.action.startswith("disable"):
-        print("Disabling app. Restart Pi84 to close any active session.")
+        print("Removing legacy search key." if a.action=="disable-search" else "Disabling terminal. Restart Pi84 to close any active session.")
         path.unlink(missing_ok=True);sync_dir(folder);return
-    if a.action=="terminal":
-        try:value=login_user(a.user or "")
-        except ValueError as exc:p.error(str(exc))
-    else:
-        value=getpass.getpass("Brave Search API token (not echoed): ").strip()
-        if not re.fullmatch(r"[A-Za-z0-9_-]{8,200}",value):p.error("Invalid token format.")
+    try:value=login_user(a.user or "")
+    except ValueError as exc:p.error(str(exc))
     fd,tmp=tempfile.mkstemp(prefix=".app-",dir=folder)
     try:
         with os.fdopen(fd,"w") as f:f.write(value+"\n");f.flush();os.fsync(f.fileno())
