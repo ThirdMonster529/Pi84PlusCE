@@ -275,3 +275,7 @@ The calculator displays a warning while active and retains it across a
 disconnect until a compatible response clears it. This is advisory, not
 a hardware power-off permission, and does not alter the authenticated
 release format or calculator transfer protocol.
+
+## v0.5.0 platform extensions
+
+Feature bit 7 is advertised after a v0.5.0-or-newer running slot report. Older peers retain the v0.4.8 capability byte. GRAPH (33): three signed little-endian i32 viewport values in thousandths (center X, center Y, half-span), 1–100 ASCII equation characters. GRAPH_STATE (164): curve count, horizontal axis y (0–159 or 255), vertical axis sample x (0–150 or 255), 151 y pixels per curve (255 indicates a gap). TERMINAL (34): action 0 start, 1 ASCII line up to 240 bytes, 2 poll, 3 close, 4 interrupt. TERMINAL_TEXT (165): alive byte plus up to 900 sanitized text bytes. Explicit local opt-in and SSH authentication required; no command bridge. SYSTEM_GET with payload 01 adds SYSTEM_EXTRA (166): disk %, Wi-Fi quality % (255 unknown), ASCII local IPv4. Empty payload retains old 15-byte telemetry only. LIVE_FRAME and CAPTURE payload 01 select independent preview, empty payload retains vision-model checks. TOOL_LIST kind 9 searches Brave with bounded query; TOOL_ACTION 9 selects result detail. No remote page retrieval or automatic AI submission.

@@ -102,3 +102,30 @@ def schedule_power(payload, state_dir, cancel):
 def power_pending():
     with _power_lock:
         return _power_requested
+
+
+def extended(wlan="wlan0"):
+    """IPv4 of configured wireless interface, root disk usage and link signal."""
+    import fcntl
+    import os
+    import socket
+    ip=b"0.0.0.0"
+    signal=255
+    try:
+        name=str(wlan).encode("ascii")
+        if not 1<=len(name)<=15:raise ValueError("Interface")
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+            info=fcntl.ioctl(sock.fileno(),0x8915,struct.pack("256s",name))
+            ip=socket.inet_ntoa(info[20:24]).encode("ascii")
+        for line in Path("/proc/net/wireless").read_text().splitlines():
+            interface,_,values=line.partition(":")
+            if interface.strip()==wlan:
+                quality=float(values.split()[1])
+                signal=max(0,min(100,round(quality*100/70)))
+    except (OSError,ValueError,IndexError,UnicodeError):pass
+    used=255
+    try:
+        disk=os.statvfs("/")
+        if disk.f_blocks:used=round(100*(disk.f_blocks-disk.f_bfree)/disk.f_blocks)
+    except OSError:pass
+    return bytes((used,signal))+ip

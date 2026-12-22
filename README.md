@@ -2,6 +2,10 @@
 
 **Not yet published.** Keep stable power during any update; sudden power loss can corrupt the microSD card. This candidate adds explicit update warnings, blocks software shutdown during update writes, improves durable storage and offers optional RAM-backed logs and a guarded read-only-root deployment. See [power protection](docs/POWER-PROTECTION.md). Existing installations need a separate reviewed stable bootstrap/service-unit upgrade and manual replacement of P84UPD.8xp to receive all protections. The last released version is v0.4.7; no signing key or OTA trust format changes.
 
+## v0.5.0 — Apps & platform (candidate)
+
+Eight-app Home, dedicated AI Chat, independent camera preview, interactive graph, expanded system monitor, optional authenticated local SSH and optional Brave internet search. Existing signed OTA and power safeguards remain; no community plugin runtime. See [platform guide](docs/PLATFORM.md).
+
 ## TI-84 Plus CE AI chat
 
 A native calculator chat application and lightweight Raspberry Pi gateway for Groq, OpenAI and compatible chat servers. Pi84 uses the calculator as its user interface; **inference runs on the selected AI server, not on the Pi or calculator**.

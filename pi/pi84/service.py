@@ -14,7 +14,7 @@ from serial.tools import list_ports
 
 from . import appearance, auto_ota
 from . import protocol as p
-from . import camera, groq, update_assets, preferences, calc_ota, remote_update, system_info, providers, tools_panel
+from . import camera, groq, update_assets, preferences, calc_ota, remote_update, system_info, providers, tools_panel, graphing, terminal as ssh_terminal
 from . import __version__
 from .history import History, LIST_SIZE
 
@@ -41,6 +41,7 @@ class Session:
         self.chat = None
         self.live = None
         self.live_at = 0
+        self.ssh = None
         self.modern = False
         self.ota_journal = calc_ota.Journal(config.path.parent / "calculator-ota.json")
         self.update_acks = queue.Queue(maxsize=8)
@@ -74,6 +75,11 @@ class Session:
         if self.live is not None:
             self.live.close()
             self.live = None
+
+    def close_terminal(self):
+        if self.ssh is not None:
+            self.ssh.close()
+            self.ssh=None
 
     def prefs(self, request=0):
         self.emit(p.PREF_STATE, request, preferences.encode(self.cfg))
@@ -314,6 +320,7 @@ class Session:
         error, is_preview = None, False
         terminal = None
         try:
+            if frame.kind!=p.TERMINAL:self.close_terminal()
             if frame.kind in (p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,p.CHAT_DELETE,p.CHAT_CURRENT,p.USAGE_GET,p.CHAT_MOVE) or (frame.kind==p.NEW_CHAT and self.modern):
                 self.management(frame,cancel)
             elif frame.kind in (p.LOOK_GET, p.LOOK_SET):
@@ -329,11 +336,29 @@ class Session:
                 if frame.kind==p.TOOL_LIST:tools_panel.panel(self,frame,cancel)
                 else:is_preview=tools_panel.action(self,frame,cancel)
             elif frame.kind == p.SYSTEM_GET:
-                if frame.payload:
+                if frame.payload not in (b"",b"\x01"):
                     raise ValueError("Invalid system information request.")
                 data = system_info.snapshot(cancel)
                 if data is not None:
                     self.emit(p.SYSTEM_STATE,frame.request,data,cancel)
+                    if frame.payload:self.emit(p.SYSTEM_EXTRA,frame.request,system_info.extended(self.cfg.get("wlan")),cancel)
+            elif frame.kind == p.GRAPH:
+                data=graphing.render(frame.payload,cancel)
+                if data is not None:self.emit(p.GRAPH_STATE,frame.request,data,cancel)
+            elif frame.kind == p.TERMINAL:
+                if not frame.payload:raise ValueError("Terminal action missing.")
+                action,raw=frame.payload[0],frame.payload[1:]
+                if action not in range(5) or (action!=1 and raw):raise ValueError("Terminal action.")
+                if action==0:
+                    self.close_terminal()
+                    self.close_live()
+                    self.ssh=ssh_terminal.Terminal(self.cfg.path.parent)
+                if action==3:self.close_terminal()
+                if self.ssh:
+                    output=self.ssh.exchange(action,raw,cancel)
+                    if not output[0]:self.close_terminal()
+                else:output=b"\0SSH session closed."
+                self.emit(p.TERMINAL_TEXT,frame.request,output,cancel)
             elif frame.kind == p.POWER:
                 self.close_live()
                 with self.automatic.power_guard() if self.automatic else contextlib.nullcontext():
@@ -342,7 +367,8 @@ class Session:
                 self.close_live()
                 self.image=None
             elif frame.kind == p.LIVE_FRAME:
-                if not providers.profile(self.cfg).vision:
+                if frame.payload not in (b"",b"\x01"):raise ValueError("Invalid viewfinder request.")
+                if not frame.payload and not providers.profile(self.cfg).vision:
                     raise groq.APIError("Choose a vision model to use the camera.")
                 if self.live is None:
                     self.live=camera.LiveCamera(self.cfg)
@@ -358,7 +384,8 @@ class Session:
                 self.send_preview(frame.request,camera.preview(jpeg),cancel)
                 is_preview=True
             elif frame.kind == p.CAPTURE:
-                if (self.modern and not providers.profile(self.cfg).vision) or (not self.modern and self.cfg.get("model")==preferences.GPT):
+                if frame.payload not in (b"",b"\x01"):raise ValueError("Invalid capture request.")
+                if not frame.payload and ((self.modern and not providers.profile(self.cfg).vision) or (not self.modern and self.cfg.get("model")==preferences.GPT)):
                     raise groq.APIError("Choose a vision model to use the camera.")
                 self.close_live()
                 jpeg, preview = camera.capture(self.cfg, cancel)
@@ -466,6 +493,7 @@ class Session:
             LOG.exception("Unexpected job failure")
             error = "Internal Pi error. Check the service log."
         finally:
+            if frame.kind==p.TERMINAL and (error or cancel.is_set() or self.closed.is_set()):self.close_terminal()
             if (frame.kind in (p.CAPTURE,p.LIVE_FRAME) and (cancel.is_set() or error)) or self.closed.is_set():
                 self.close_live()
                 self.image=None
@@ -485,7 +513,7 @@ class Session:
             self.emit(p.STATUS, payload=self.network.status())
             self.prefs()
             self.emit(p.UPDATE_CAPS,payload=b"\x01")
-            self.emit(p.FEATURES,payload=b"\x7f")
+            self.emit(p.FEATURES,payload=b"\xff" if self.reported_slot and self.reported_slot[1]>=0x500 else b"\x7f")
             self.update_activity_sent = None
             self.next_activity_check = 0
             self.notify_update_activity()
@@ -501,6 +529,7 @@ class Session:
                 self.ota_journal.running(*report)
                 self.reported_slot=report[:2]
                 self.emit(p.UPDATE_REPORT_OK)
+                if report[1]>=0x500:self.emit(p.FEATURES,payload=b"\xff")
                 self.next_activity_check = 0
                 self.notify_update_activity()
             except ValueError:
@@ -532,6 +561,9 @@ class Session:
             if self.active:
                 self.emit(p.ERROR, frame.request, "Previous request is still finishing. Try again.")
                 return
+            if self.ssh is not None and frame.kind!=p.TERMINAL:
+                self.emit(p.ERROR,frame.request,"Close SSH terminal first.")
+                return
             if frame.kind == p.NEW_CHAT and not self.modern:
                 self.history.clear()
                 self.image = None
@@ -544,7 +576,7 @@ class Session:
                 self.emit(p.DONE, frame.request)
             elif frame.kind in (p.CHAT, p.CAPTURE, p.IMAGE_CHAT, p.UPDATE_CHECK,
                                 p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,
-                                p.CHAT_DELETE,p.EDIT_CHAT,p.LIVE_FRAME,p.LIVE_STOP,p.CHAT_CURRENT,p.USAGE_GET,p.NEW_CHAT,p.SAVED_PHOTO,p.CHAT_MOVE,p.SYSTEM_GET,p.POWER,p.TOOL_LIST,p.TOOL_ACTION,p.ROLLBACK,p.LOOK_GET,p.LOOK_SET):
+                                p.CHAT_DELETE,p.EDIT_CHAT,p.LIVE_FRAME,p.LIVE_STOP,p.CHAT_CURRENT,p.USAGE_GET,p.NEW_CHAT,p.SAVED_PHOTO,p.CHAT_MOVE,p.SYSTEM_GET,p.POWER,p.TOOL_LIST,p.TOOL_ACTION,p.ROLLBACK,p.LOOK_GET,p.LOOK_SET,p.GRAPH,p.TERMINAL):
                 cancel = threading.Event()
                 self.active = (frame.request, cancel)
                 if frame.kind in (p.UPDATE_CHECK,p.ROLLBACK):
@@ -559,6 +591,7 @@ class Session:
         self.io_thread = threading.current_thread()
         try:
             while not shutdown.is_set():
+                if self.ssh is not None and self.active is None and time.monotonic()-self.ssh.last_input>300:self.close_terminal()
                 if self.live is not None and self.active is None and time.monotonic()-self.live_at>5:
                     self.close_live()
                 # Control replies are separate so the I/O thread cannot block on its own queue.
@@ -589,6 +622,7 @@ class Session:
                 self.worker.join(timeout=0.3)
             if not self.worker or not self.worker.is_alive():
                 self.close_live()
+                self.close_terminal()
 
 
 def find_port(config):
