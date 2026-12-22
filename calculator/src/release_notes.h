@@ -2,6 +2,6 @@
 #ifndef PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_DATE "2026-12-21"
-#define PI84_PREVIOUS_VERSION "0.4.7"
-#define PI84_RELEASE_CHANGES "- IMPORTANT: DO NOT POWER OFF during any Pi84 update. Removing power can corrupt the Raspberry Pi SD card. Keep both devices powered and USB connected until installation and restart finish.\n\n- On compatible calculator builds, background update checks and probation display a warning. The existing safe power menu refuses shutdown requests while the update bridge is busy.\n\n- Durable settings, appearance, SQLite transactions and OTA staging reduce power-loss risk. A one-time local bootstrap upgrade installs the new staging durability and bounded temporary storage.\n\n- Optional read-only-root protection requires a separate persistent ext4 volume. It is never enabled automatically. Replace P84UPD manually once for the new updater warning."
+#define PI84_PREVIOUS_VERSION "0.4.8"
+#define PI84_RELEASE_CHANGES "- New Home: eight apps with a dedicated AI Chat launcher, Camera, Graph, System, SSH, Web search, Settings and Power.\n\n- Camera preview works independently of the AI model; attach a capture to a vision-capable chat when desired. Graph up to two equations, pan, zoom and trace samples.\n\n- System monitor shows local Wi-Fi IPv4, CPU, RAM, disk, temperature, signal and uptime. Optional local SSH terminal requires the owner's opt-in and Linux login. Web search requires a separately configured Brave Search API token.\n\n- DO NOT POWER OFF during an update. Existing signed OTA, rollback and safe shutdown protections remain. Community plugins are deferred."
 #endif

@@ -1,0 +1,21 @@
+# Pi84 0.5.0 platform guide
+
+Home opens automatically. Use arrows to highlight an app, ENTER to open, MODE for Settings, CLEAR to exit Pi84. No new cloud account is required for Home, Graph, Camera or System. Existing chat and preferences remain in place.
+ 
+- **AI Chat:** existing conversations, drafts, saved history, AI settings and camera attachments. CLEAR returns Home when not editing or cancelling a job.
+- **Camera:** ENTER captures; LEFT/RIGHT alternate preview scale; CLEAR stops the stream. In the photo preview choose Retake, Accept or Cancel. Accept attaches a photo to an AI draft only if a vision model is selected. Merely opening preview or capturing does not send an image to an AI provider. Camera and USB speed depend on hardware. Preview is 160x120, palette-reduced; not a promised frame rate.
+- **Graph:** ALPHA edits equations (up to 100 ASCII characters; use semicolon between two equations); x, pi, e, +, -, *, /, ^, parentheses, sin, cos, tan, sqrt, log (natural), log10, exp, asin, acos, atan, abs, floor, ceil. Angles radians. Try x^2;sin(x). Arrow keys pan, + / - zoom, ENTER resets viewport, 2nd toggles first-curve trace (arrow keys move sample); CLEAR returns Home. Trace is approximate at sampled pixels; gaps/out-of-range values are omitted. Plotting uses Pi CPU, no AI, no network or arbitrary Python execution.
+- **System:** updates approximately every three seconds. Shows configured Wi-Fi interface local IPv4 (0.0.0.0 means unavailable), CPU, used/total RAM, root filesystem usage, CPU temperature, approximate Wi-Fi quality and uptime. ENTER refreshes; CLEAR returns. IPv4 is local, not public WAN IP. 
+- **SSH:** disabled by default. Owner can enable a non-root interactive account on their own Pi:
+ 
+  `cd /opt/pi84-current && sudo python3 -m pi84.platform_apps terminal pi`
+ 
+  SSH server must already be enabled, reachable via loopback and support password or keyboard-interactive login for the chosen account; an Ed25519 host key is required. No automatic change to sshd, passwords or user privileges. The client runs as an unprivileged UID, connects only to 127.0.0.1 and pins the local host key. No forwarding, arbitrary targets, stored password, or unauthenticated command execution. ENTER opens a line editor, input masked by default; MODE toggles visibility, ENTER submits, 2nd sends interrupt, CLEAR leaves/closes. ALPHA cycles lowercase/uppercase/numbers; 2nd cycles two symbol layers (layer 2 maps a-j to $ % & | backslash double-quote ~ backtick : ;). Text-only shell; not a full-screen ANSI terminal. A disconnected/idle session closes (five minutes without line input). Passwords travel over the physically attached calculator USB link; do not attach untrusted USB devices. Anyone with your Linux credentials retains that account's normal privileges. Do not enter secrets with the editor unmasked. To disable: `sudo python3 -m pi84.platform_apps disable-terminal` then `sudo systemctl restart pi84`.
+- **Web search:** disabled until the owner creates a Brave Search API token (see https://api.search.brave.com/app/dashboard). Provider quotas and charges depend on account plan. Configure locally:
+ 
+  `cd /opt/pi84-current && sudo python3 -m pi84.platform_apps search`
+ 
+  Enter the token at the hidden prompt, not in the command or chat. Search sends only the query to Brave, lists up to six results and displays title/URL/snippet. Result URLs are not retrieved/executed, and summaries are not automatically sent to AI. ENTER on a result detail opens an editable AI draft; the owner must explicitly submit it. Treat web snippets as untrusted and verify important results. Disable using `sudo python3 -m pi84.platform_apps disable-search`. Both optional config files are root-only under /var/lib/pi84, not in the repository or release archive.
+- **Settings:** all previous options remain. **Power:** confirm an orderly restart/shutdown. DO NOT cut power during an update or until Linux has completely halted. USB disconnection alone does not prove halt.
+ 
+Existing v0.4.8 installations with the hardened bootstrap can use the same approved signed OTA path. No community plugins, remote plugin loading, or new signing permissions. Owners can still modify and sideload private forks; only the original trusted signing key authorizes official OTA.

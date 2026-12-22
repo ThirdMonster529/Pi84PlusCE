@@ -1,5 +1,10 @@
-# v0.4.8 candidate — 2026-12-21
-
-Prominent update power warnings and a shutdown interlock, more durable state writes, bounded RAM temporary directories, optional volatile logging and an advanced guided read-only-root setup. Existing stable bootstrap/service unit and standalone calculator updater require separate reviewed replacement. The normal signed runtime OTA remains compatible with the existing key and manifest. The optional overlay is not enabled automatically. See [Power protection](POWER-PROTECTION.md).
-
-Pi84 v0.4.7 strengthens the signed update path while preserving the existing Ed25519 trust key, release format, calculator USB protocol and A/B recovery. A separately installed hardened Pi bootstrap rejects unsafe trust files, invalid manifests and redirects, changed runtime trees and unsigned cached bytecode; the existing stable bootstrap is not replaced by OTA. The release workflow checks standalone calculator assets against the signed runtime, and update status reports the hardened bootstrap installation. The calculator still depends on its trusted connected Pi for cryptographic authentication.
+# Pi84 v0.5.0 — Apps & platform (candidate)
+ 
+- Eight-app Home launcher and dedicated AI Chat (all existing chats and settings retained).
+- Independent live camera preview; capture, review and optionally attach to a vision chat.
+- Two-equation interactive graph with pan, zoom, sample trace and bounded math evaluator.
+- Live system monitor: Wi-Fi IPv4, CPU, RAM, disk, temperature, approximate link quality and uptime.
+- Opt-in authenticated loopback SSH terminal and optional Brave Search with result previews and explicit AI draft creation.
+- Signed OTA, protected publishing, rollback slots and power warnings unchanged. No third-party plugin runtime/store.
+ 
+See [Platform guide](PLATFORM.md) for setup and limitations. Do not remove power during an update; shut down from Power before disconnecting. This candidate requires physical verification of camera, controls and SSH.

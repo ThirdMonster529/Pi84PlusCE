@@ -108,7 +108,7 @@ class AutomaticOTA:
         return (session.handshake and session.reported_slot is not None
                 and session.reported_slot[1] >= MIN_IDLE_VERSION
                 and session.active is None and (session.worker is None or not session.worker.is_alive())
-                and session.image is None and session.live is None
+                and session.image is None and session.live is None and getattr(session,'ssh',None) is None
                 and (not drained or (session.out.empty() and session.control.empty()))
                 and self.clock() >= session.restart_until and not session.closed.is_set())
 
