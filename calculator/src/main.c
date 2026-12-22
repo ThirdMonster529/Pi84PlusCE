@@ -133,7 +133,7 @@ static bool preview_started, photo_attached;
 static char input[INPUT_CAP+1];
 static uint16_t input_len, cursor;
 static uint8_t typing_mode; // 0 lower, 1 upper, 2 numeric
-static bool symbol_mode;
+static uint8_t symbol_mode;
 static screen_t screen=SCREEN_HOME;
 static uint8_t selection=1, preview_select=1, menu_select=0;
 static int scroll=0;
@@ -454,14 +454,14 @@ static void draw_edit(void) {
         lines++; pos=l.next;
     } while(pos<input_len);
     if(caret_line>=first) rect(16+caret_x,41+(caret_line-first)*LINE_H,1,10,COLOR_FOCUS);
-    const char *mode=symbol_mode?"Symbols (2nd)":typing_mode==0?"abc":typing_mode==1?"ABC":"123";
+    const char *mode=symbol_mode==2?"Symbols 2":symbol_mode?"Symbols 1":typing_mode==0?"abc":typing_mode==1?"ABC":"123";
     text_at(mode,10,186,COLOR_FOCUS);
-    text_at("ALPHA: abc/ABC/123  2nd: symbols",68,186,COLOR_MUTED);
+    text_at(symbol_mode==2?"a:$ b:% c:& d:| e:\\ f:\" g:~ h:`": "ALPHA: abc/ABC/123  2nd: symbols",68,186,COLOR_MUTED);
     char size[22]; snprintf(size,sizeof size,"%u/%u",(unsigned)input_len,tool_edit==TE_THEME_NAME?12:rename_id?40:(tool_edit==TE_SEARCH||tool_edit==TE_GRAPH||tool_edit==TE_WEB)?100:tool_edit==TE_TERMINAL?240:INPUT_CAP);
     text_at(size,10,201,COLOR_MUTED);
     if(notice[0])wrap_at(notice,75,201,236,COLOR_WARN,1);else text_at(tool_edit==TE_TERMINAL?"MODE: show/hide input":"DEL: erase   CLEAR: cancel",92,201,COLOR_MUTED);
     rect(0,CHAT_BOTTOM,320,30,COLOR_BAR);
-    footer_button(5,310,tool_edit?"ENTER: save / search":rename_id?"ENTER: save name":edit_id?"ENTER: resend as new branch":photo_attached?"ENTER: send photo + message":"ENTER: send message",true);
+    footer_button(5,310,tool_edit==TE_TERMINAL?"ENTER: submit line":tool_edit==TE_GRAPH?"ENTER: plot":tool_edit?"ENTER: save / search":rename_id?"ENTER: save name":edit_id?"ENTER: resend as new branch":photo_attached?"ENTER: send photo + message":"ENTER: send message",true);
 }
 typedef enum {
     MENU_EXIT, MENU_INFO, MENU_SYSTEM, MENU_WIFI, MENU_SAVED, MENU_NEW, MENU_SEARCH, MENU_FAVORITES,
@@ -645,7 +645,7 @@ static void wrap_at(const char *text,int x,int y,int width,uint8_t col,uint8_t l
     }
 }
 static const char *document_body(void) {
-    return screen==SCREEN_TERMINAL?(incoming_text[0]?incoming_text:notice):screen==SCREEN_WEB_DETAIL?tool_text:screen==SCREEN_GUIDE?guide_body(guide_topic):PI84_RELEASE_CHANGES;
+    return screen==SCREEN_TERMINAL?(notice[0]?notice:incoming_text):screen==SCREEN_WEB_DETAIL?tool_text:screen==SCREEN_GUIDE?guide_body(guide_topic):PI84_RELEASE_CHANGES;
 }
 static void draw_document(void) {
     bool guide=screen==SCREEN_GUIDE;
@@ -927,7 +927,10 @@ static void draw_home(void){
         rounded(x,y,72,72,COLOR_AI);
         if(i==home_tile)outline(x,y,72,72,COLOR_HIGHLIGHT);
         rounded(x+17,y+8,38,35,COLOR_INPUT);
-        text_at(glyphs[i],x+36-(int)gfx_GetStringWidth(glyphs[i])/2,y+21,COLOR_FOCUS);
+        if(i==1)camera_icon(x+27,y+17,COLOR_FOCUS);
+        else if(i==2){gfx_SetColor(COLOR_MUTED);gfx_HorizLine(x+23,y+31,26);gfx_VertLine(x+36,y+13,23);gfx_SetColor(COLOR_FOCUS);gfx_Line(x+23,y+34,x+34,y+27);gfx_Line(x+34,y+27,x+48,y+13);}
+        else if(i==3){for(uint8_t k=0;k<4;k++)rect(x+24+7*k,y+34-(k+1)*5,5,(k+1)*5,COLOR_FOCUS);}
+        else text_at(glyphs[i],x+36-(int)gfx_GetStringWidth(glyphs[i])/2,y+21,COLOR_FOCUS);
         text_at(names[i],x+36-(int)gfx_GetStringWidth(names[i])/2,y+53,COLOR_WHITE);
     }
     if(notice[0])wrap_at(notice,10,201,300,COLOR_WARN,1);
@@ -1435,6 +1438,7 @@ static void service_usb(void) {
         int written=srl_Write(&serial_device,tx_buf+tx_pos,tx_len-tx_pos);
         if(written<0) {disconnected();return;}
         tx_pos+=(uint16_t)written;
+        if(tx_pos==tx_len)memset(tx_buf,0,tx_len);
     }
     for(uint8_t i=0;i<8;i++) {
         int bytes=srl_Read(&serial_device,rx_buf,sizeof rx_buf);
@@ -1973,9 +1977,10 @@ static void press(kb_lkey_t key) {
         else if(key==kb_KeyDel&&cursor){
             memmove(input+cursor-1,input+cursor,input_len-cursor+1);--cursor;--input_len;
         } else if(key==kb_KeyAlpha){typing_mode=(typing_mode+1)%3;symbol_mode=false;}
-        else if(key==kb_Key2nd) symbol_mode=!symbol_mode;
+        else if(key==kb_Key2nd) symbol_mode=(symbol_mode+1)%3;
         else for(uint8_t i=0;i<sizeof keys/sizeof keys[0];i++) if(key==keys[i].key) {
             char c=symbol_mode?keys[i].symbol:typing_mode==2?keys[i].number:keys[i].alpha;
+            if(symbol_mode==2){const char *extra="$%&|\\\"~`:;";char a=keys[i].alpha;if(a>='a'&&a<='j')c=extra[a-'a'];}
             if(typing_mode==1&&!symbol_mode&&c>='a'&&c<='z') c-=32;
             insert_char(c);break;
         }

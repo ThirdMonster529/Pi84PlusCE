@@ -2,6 +2,7 @@
 import struct
 import tempfile
 import threading
+import importlib.util
 import unittest
 from pathlib import Path
 from unittest.mock import patch, MagicMock
@@ -88,4 +89,25 @@ class Terminal(unittest.TestCase):
         self.assertTrue(out[0]<=100 or out[0]==255)
         self.assertEqual(out[1],255)
 
+@unittest.skipUnless(importlib.util.find_spec("serial"),"pyserial required for USB PTY integration")
+class Wire(unittest.TestCase):
+    def test_platform_protocol_and_legacy_feature(self):
+        from test_ota_v031 import PTY
+        p=protocol
+        with tempfile.TemporaryDirectory() as d, PTY(d) as link:
+            self.assertEqual(link.receive(p.FEATURES,0).payload,b"\x7f")
+            link.send(p.UPDATE_REPORT,0,struct.pack("<BIBBI",0,0x500,0,0,0))
+            link.receive(p.UPDATE_REPORT_OK,0)
+            self.assertEqual(link.receive(p.FEATURES,0).payload,b"\xff")
+            link.send(p.GRAPH,1,struct.pack("<iii",0,0,10000)+b"x;sin(x)")
+            self.assertEqual(len(link.receive(p.GRAPH_STATE,1).payload),305)
+            link.receive(p.DONE,1)
+            link.send(p.SYSTEM_GET,2,b"\x01")
+            self.assertEqual(len(link.receive(p.SYSTEM_STATE,2).payload),15)
+            self.assertGreaterEqual(len(link.receive(p.SYSTEM_EXTRA,2).payload),3)
+            link.receive(p.DONE,2)
+            link.send(p.TERMINAL,3,b"\x00")
+            self.assertIn(b"Terminal disabled",link.receive(p.ERROR,3).payload)
+            link.send(p.TOOL_LIST,4,struct.pack("<BH",9,0)+b"hello")
+            self.assertIn(b"Brave Search",link.receive(p.ERROR,4).payload)
 if __name__=="__main__":unittest.main()
