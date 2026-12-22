@@ -29,8 +29,8 @@ def run_backend(runtime, probation=False):
     health=Path("/run/pi84/backend-health.json")
     health.unlink(missing_ok=True)
     bridge=ManualOTA(runtime)
-    env=dict(os.environ,PI84_HEALTH_FILE=str(health),PI84_OTA_BRIDGE=str(bridge.directory),PI84_ROLLBACK_BRIDGE="1")
-    child=subprocess.Popen([sys.executable,"-m","pi84"],cwd=runtime,env=env)
+    env=dict(os.environ,PI84_HEALTH_FILE=str(health),PI84_OTA_BRIDGE=str(bridge.directory),PI84_ROLLBACK_BRIDGE="1",PI84_OTA_POLICY=ota.POLICY)
+    child=subprocess.Popen([sys.executable,"-E","-B","-m","pi84"],cwd=runtime,env=env)
     confirmed=False
     while child.poll() is None:
         if stopping:

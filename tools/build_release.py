@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import tarfile
 import zlib
+from verify_release_artifact import verify
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -91,6 +92,7 @@ def main():
             tar.add(f,arcname=f.relative_to(PI).as_posix(),recursive=False)
     with tempfile.TemporaryDirectory() as destination:
         fmt.extract_runtime((RELEASE/fmt.ASSET).read_bytes(),destination,version)
+    verify(RELEASE,expected_version=version)
     print("Built calculator slots, launcher, updater and OTA runtime",version)
 
 if __name__=="__main__":main()

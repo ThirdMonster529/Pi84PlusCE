@@ -183,6 +183,7 @@ class SchedulerTests(unittest.TestCase):
         try:
             with patch.dict("os.environ",{"PI84_OTA_BRIDGE":str(bridge.directory)}), \
                  patch.object(ota,"CONFIG",cfg),patch.object(ota,"PUBLIC",key), \
+                 patch.object(ota,"load_trust",return_value=("owner/project",b"mock-only")), \
                  patch.object(ota,"wifi_available",return_value=True),patch.object(ota,"stage",return_value=new):
                 worker=threading.Thread(target=poll);worker.start()
                 try:

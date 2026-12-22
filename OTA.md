@@ -1,3 +1,5 @@
+> **v0.4.7 candidate:** Read [OTA security review](docs/OTA-SECURITY.md) for the separate local stable bootstrap upgrade and retained key policy. The calculator continues to trust the connected Pi. Do not relabel old release binaries or publish this candidate without rebuilding and testing.
+
 # Pi84 signed over-the-air updates (v0.4.4)
 
 ## Update consent (v0.4.4)

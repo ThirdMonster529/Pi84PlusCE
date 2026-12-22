@@ -2,6 +2,6 @@
 #ifndef PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_DATE "2026-12-21"
-#define PI84_PREVIOUS_VERSION "0.4.5"
-#define PI84_RELEASE_CHANGES "- The Pi checks signed GitHub releases automatically when Wi-Fi connects and every 15 minutes afterward. Failed checks retry after one minute without a reboot.\n\n- A verified Pi release activates only after a fresh idle handshake from a compatible calculator, or after the calculator has been disconnected for 15 seconds. Chat, camera, drafts, dashboard and setup are protected.\n\n- The calculator still offers Dismiss or Update after the Pi upgrades. Manual checks, rollback and the standalone updater are unchanged.\n\n- Use journalctl or --update-status on the Pi to see automatic check status."
+#define PI84_PREVIOUS_VERSION "0.4.6"
+#define PI84_RELEASE_CHANGES "- Official GitHub releases still require the existing Ed25519 signing key and SHA-256 archive verification. No signing key rotation or calculator wire changes.\n\n- Optional local stable bootstrap upgrade adds strict manifest parsing, pinned-key checks, HTTPS GitHub download restrictions and exact staged-file checks before activation.\n\n- Update status reports whether the hardened stable bootstrap is installed. Previous A/B slots and existing settings remain compatible.\n\n- The calculator still trusts its connected Pi. CRC protects transfers from corruption, not from an untrusted USB host."
 #endif

@@ -1,3 +1,5 @@
+> **v0.4.7 candidate:** See [OTA security review](OTA-SECURITY.md) for the optional environment variable PI84_SIGNING_PUBLIC_SHA256, manual asset cross-check, and requirement to synchronize rebuilt binaries before tagging/publishing. Never add or expose a private key to chat.
+
 # GitHub Actions for Pi84
 
 The build workflow automatically compiles and tests pushes to main and

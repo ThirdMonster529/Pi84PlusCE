@@ -1,4 +1,8 @@
-# Pi84 v0.4.6 — TI-84 Plus CE AI chat
+# Pi84 v0.4.7 — security release candidate
+
+**Not yet published.** This candidate preserves the existing OTA signing key and calculator wire format. The fixed bootstrap hardening needs a one-time locally reviewed `sudo bash upgrade-bootstrap.sh` from the Pi source directory; see [OTA security review](docs/OTA-SECURITY.md). The checked-in binaries and runtime are synchronized to the [successful unsigned CI build](https://github.com/ThirdMonster529/Pi84PlusCE/actions/runs/50924360813). Physical hardware validation and owner-approved signing are still required. The last released version is v0.4.6.
+
+## TI-84 Plus CE AI chat
 
 A native calculator chat application and lightweight Raspberry Pi gateway for Groq, OpenAI and compatible chat servers. Pi84 uses the calculator as its user interface; **inference runs on the selected AI server, not on the Pi or calculator**.
 

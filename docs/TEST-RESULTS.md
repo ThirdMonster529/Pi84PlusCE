@@ -1,3 +1,10 @@
+# Pi84 v0.4.7 candidate host validation — 2026-12-21
+
+- 24 isolated security tests passed using real OpenSSL ephemeral Ed25519 keys, inert fixtures, and mocked HTTP. Rejection checks include corrupt signatures and archives, foreign signing keys, signed downgrades, tampered failed-release records, unsigned cache files, links, malformed manifests, changed staged files, and altered manual assets. Tests preserve the running runtime.
+- [Unsigned CI build 33](https://github.com/ThirdMonster529/Pi84PlusCE/actions/runs/50924360813) used pinned CEdev v15.0 and rebuilt both slots, launcher, updater and runtime; all **139 automated tests passed**, including the 115 existing regression tests and 24 security tests. The v0.4.7 runtime self-test and shell syntax checks passed. The release job was skipped.
+- The downloaded artifact SHA-256 matches GitHub’s reported digest, `6d7e268556402278abb64a6d6f44b2cfb093d81eefa7ca00bd5efc0f65737908`. All eight package checksums and the manifest/runtime matching check passed; generated assets were synchronized to the candidate source. Real Pi/TI hardware tests and a real signed-network transition remain outstanding.
+- No production key or release publishing was used.
+
 # Pi84 v0.4.6 validation — 2026-12-21
 
 - CEdev v15.0 rebuilt both slots: P84A 43,744 bytes (43,668-byte OTA payload), P84B 43,743 bytes (43,667-byte payload), below the unchanged 48,000-byte updater limit. The updater is 16,511 bytes; 26,057 bytes code/data and 6,949 bytes static RAM. Slot B static RAM is 56,576 bytes.

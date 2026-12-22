@@ -116,7 +116,7 @@ jobs:
           set -euo pipefail
           (cd ci-release && sha256sum --check SHA256SUMS)
           python3 - <<'PY'
-          import hashlib,json,os,re,tarfile
+          import ast,base64,hashlib,json,os,re,tarfile
           from pathlib import Path
           d=Path("ci-release")
           m=json.loads((d/"pi84-manifest.json").read_text())
@@ -129,6 +129,21 @@ jobs:
           assert len(raw)==m["size"] and hashlib.sha256(raw).hexdigest()==m["sha256"]
           with tarfile.open(d/m["asset"],"r:gz") as tar:
               assert tar.extractfile("VERSION").read(40).decode().strip()==v
+              # The standalone manual-download assets are not covered by the
+              # manifest directly. Require them to match the copies INSIDE
+              # the hash-bound runtime; parse literals, never execute code.
+              for name in ("P84A.8xp","P84B.8xp"):
+                  assert tar.extractfile("calculator/"+name).read()==(d/name).read_bytes()
+              tree=ast.parse(tar.extractfile("pi84/native_assets.py").read())
+              values={}
+              for node in tree.body:
+                  assert isinstance(node,ast.Assign) and len(node.targets)==1
+                  assert isinstance(node.targets[0],ast.Name) and isinstance(node.value,ast.Constant)
+                  assert isinstance(node.value.value,str) and node.targets[0].id not in values
+                  values[node.targets[0].id]=base64.b64decode(node.value.value,validate=True)
+              assert set(values)=={"LAUNCHER","UPDATER","CLIBS"}
+              for label,name in (("LAUNCHER","PI84.8xp"),("UPDATER","P84UPD.8xp"),("CLIBS","clibs.8xg")):
+                  assert values[label]==(d/name).read_bytes(), "Manual asset mismatch: "+name
           with open(os.environ["GITHUB_ENV"],"a") as env:
               env.write(f"PI84_VERSION={v}\n")
           PY
@@ -162,6 +177,7 @@ jobs:
         shell: bash
         env:
           PI84_SIGNING_KEY: ${{ secrets.PI84_SIGNING_KEY }}
+          EXPECTED_PUBLIC_SHA256: ${{ vars.PI84_SIGNING_PUBLIC_SHA256 }}
         run: |
           set -euo pipefail
           # Key exists only for this step; it is never stored in an artifact,
@@ -175,6 +191,16 @@ jobs:
           printf '%s\n' "$PI84_SIGNING_KEY" > "$key"
           unset PI84_SIGNING_KEY
           openssl pkey -in "$key" -pubout -out "$pub"
+          openssl pkey -pubin -in "$pub" -text -noout | grep -q '^ED25519 Public-Key:'
+          actual="$(openssl pkey -pubin -in "$pub" -outform DER | sha256sum | cut -d' ' -f1)"
+          if [[ -n "$EXPECTED_PUBLIC_SHA256" ]]; then
+            [[ "$EXPECTED_PUBLIC_SHA256" =~ ^[a-f0-9]{64}$ && "$actual" == "$EXPECTED_PUBLIC_SHA256" ]] || {
+              echo "Signing public key fingerprint mismatch. Refusing release."; exit 1;
+            }
+          else
+            echo "::warning::Optional PI84_SIGNING_PUBLIC_SHA256 environment variable is not configured."
+          fi
+          echo "Signing public-key SHA-256: $actual"
           openssl pkeyutl -sign -inkey "$key" -rawin -in ci-release/pi84-manifest.json -out ci-release/pi84-manifest.sig
           test "$(wc -c < ci-release/pi84-manifest.sig)" -eq 64
           openssl pkeyutl -verify -pubin -inkey "$pub" -rawin -in ci-release/pi84-manifest.json -sigfile ci-release/pi84-manifest.sig
@@ -186,6 +212,9 @@ jobs:
         run: |
           set -euo pipefail
           tag="v$PI84_VERSION"
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" || {
+            echo "main changed before publish. Start a new reviewed build."; exit 1;
+          }
           gh release create "$tag" ci-release/pi84-manifest.json ci-release/pi84-manifest.sig \
             ci-release/pi84-runtime.tar.gz ci-release/P84A.8xp ci-release/P84B.8xp \
             ci-release/PI84.8xp ci-release/P84UPD.8xp ci-release/clibs.8xg \
