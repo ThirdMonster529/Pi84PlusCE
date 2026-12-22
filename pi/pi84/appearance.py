@@ -1,5 +1,6 @@
 """Bounded, version-independent appearance snapshots shared with the TI."""
 import os
+from .durability import replace_synced
 import re
 import tempfile
 import threading
@@ -104,7 +105,7 @@ def save(directory, raw):
                 f.write(raw)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(temp, directory / "appearance.bin")
+            replace_synced(temp, directory / "appearance.bin")
         finally:
             if os.path.exists(temp):
                 os.unlink(temp)

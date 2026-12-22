@@ -53,7 +53,8 @@ def main():
         state=read_json(folder/"calculator-ota.json", {})
         ota=read_json(folder/"ota.json", {})
         repo=ota.get("repo") if isinstance(ota,dict) else None
-        print(json.dumps({"pi_version":__version__,
+        from .power_storage import inspect
+        print(json.dumps({"pi_version":__version__, "power_storage":inspect(),
                           "github_ota":{"configured":bool(repo and (folder/"ota-public.pem").is_file()),
                                         "repository":repo,
                                         "manual_bridge_installed":Path("/opt/pi84-bootstrap/manual_ota.py").is_file(),
@@ -61,6 +62,10 @@ def main():
                                         "automatic":read_json(folder/"automatic-ota.json",{})},
                           "calculator":state},indent=2))
         return
+    # Older stable bootstraps may not yet include this guard. Never create
+    # fresh ephemeral user state when mounted on an unprepared RAM overlay.
+    from .power_storage import require_persistent
+    require_persistent()
     cfg = Config(args.config)
     if args.print_setup:
         print("Setup Wi-Fi:", cfg.get("setup_ssid"))

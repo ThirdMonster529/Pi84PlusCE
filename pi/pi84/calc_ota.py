@@ -2,6 +2,7 @@
 import json
 import logging
 import os
+from .durability import replace_synced
 import queue
 import struct
 import tempfile
@@ -46,7 +47,7 @@ def atomic_json(path, obj):
             json.dump(obj, f, separators=(",", ":"))
             f.flush()
             os.fsync(f.fileno())
-        os.replace(name, path)
+        replace_synced(name, path)
     finally:
         if os.path.exists(name):
             os.unlink(name)

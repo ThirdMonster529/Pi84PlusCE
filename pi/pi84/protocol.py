@@ -17,6 +17,7 @@ TOOL_BEGIN, TOOL_ROW, TOOL_TEXT, PROVIDER_STATE = range(156,160)
 QUOTA_STATE=160
 LOOK_GET, LOOK_SET, LOOK_STATE = 30, 31, 161
 RESTART_IDLE, RESTART_QUERY = 32, 162
+UPDATE_ACTIVITY = 163  # unsolicited one-byte power-loss warning (v0.4.8+)
 
 
 @dataclass(frozen=True)

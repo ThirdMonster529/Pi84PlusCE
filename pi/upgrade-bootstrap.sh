@@ -7,6 +7,7 @@ if [[ $# -eq 0 ]]; then previous=""
 elif [[ $# -eq 2 && "$1" == "--previous" && "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then previous="$2"
 else echo "Usage: sudo bash upgrade-bootstrap.sh [--previous VERSION]"; exit 2; fi
 [[ -L /opt/pi84-current && -d /opt/pi84-bootstrap && ! -L /opt/pi84-bootstrap ]] || { echo "Install Pi84 first."; exit 1; }
+python3 -E -B bootstrap/power_storage.py --maintenance
 [[ ! -e /var/lib/pi84/ota-pending.json ]] || { echo "Wait for OTA probation first."; exit 1; }
 # Validate explicit previous runtime before replacing the stable entry point.
 python3 -E -B - "$previous" <<'PY'
@@ -27,10 +28,15 @@ PY
 systemctl stop pi84.service
 backup="$(mktemp -d /opt/pi84-bootstrap-backup-XXXXXX)"
 cp -a /opt/pi84-bootstrap/. "$backup/"
+cp -a /etc/systemd/system/pi84.service "$backup/service-unit"
+sync -f "$backup"
 restore() {
     if [[ $? != 0 ]]; then
         echo "Bootstrap upgrade failed; restoring previous bootstrap."
-        cp -a "$backup/." /opt/pi84-bootstrap/
+        # The unit backup is kept separately from imported Python files.
+        cp -a "$backup/"*.py /opt/pi84-bootstrap/
+        cp -a "$backup/service-unit" /etc/systemd/system/pi84.service
+        systemctl daemon-reload || true
         systemctl start pi84.service || true
     fi
 }
@@ -47,6 +53,10 @@ if sys.argv[1]:
     rollback.remember(ota.RELEASES/sys.argv[1],ota.CURRENT.resolve())
     if rollback.candidate(ota.CURRENT.resolve()) is None:raise SystemExit("Previous runtime did not pass ownership/path checks.")
 PY
+install -m 0644 systemd/pi84.service /etc/systemd/system/pi84.service
+sync -f /opt
+sync -f /etc/systemd/system
+systemctl daemon-reload
 systemctl start pi84.service
 trap - EXIT
 echo "Bootstrap upgraded; previous bootstrap backup: $backup"

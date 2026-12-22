@@ -1,3 +1,10 @@
+# Pi84 v0.4.8 candidate validation — 2026-12-21
+
+- Ten isolated host tests passed: root storage guard, required maintenance mode, durable file and directory ordering, staged tree flushing, SQLite synchronous mode, canceled update bridge protection, and exclusive software power guard.
+- [Unsigned CI build](https://github.com/ThirdMonster529/Pi84PlusCE/actions/runs/50939914355) rebuilt the actual slots, launcher, updater and runtime using CEdev v15.0. All **149 automated tests**, runtime self-test and shell checks passed. The release job was skipped. Updater code/data 26,264 bytes, static RAM 6,949 bytes.
+- Artifact ZIP SHA-256 verified against GitHub: `664963d5e7955e0d503c660a5760fc93a0103bc43e1e27b3bc19292ef2942f17`. All eight package checksums and the manifest/runtime match passed; synchronized generated binaries and confirmed each bundled source matches the candidate.
+- Physical calculator rendering, SD power-cut resilience, switch wiring and a provisioned read-only-root deployment require hardware testing. No production signing key is used for candidate testing.
+
 # Pi84 v0.4.7 candidate host validation — 2026-12-21
 
 - 24 isolated security tests passed using real OpenSSL ephemeral Ed25519 keys, inert fixtures, and mocked HTTP. Rejection checks include corrupt signatures and archives, foreign signing keys, signed downgrades, tampered failed-release records, unsigned cache files, links, malformed manifests, changed staged files, and altered manual assets. Tests preserve the running runtime.

@@ -1,4 +1,4 @@
-> **v0.4.7 candidate:** Read [OTA security review](docs/OTA-SECURITY.md) for the separate local stable bootstrap upgrade and retained key policy. The calculator continues to trust the connected Pi. Do not relabel old release binaries or publish this candidate without rebuilding and testing.
+> **IMPORTANT — DO NOT POWER OFF DURING AN UPDATE.** Power loss during a download, installation, verification or restart can corrupt the SD card or interrupt calculator archive writes. Use stable power and let the update complete. See [Power protection](docs/POWER-PROTECTION.md) for the v0.4.8 candidate safeguards and component upgrade requirements. Signed OTA still uses the existing pinned key; see [OTA security review](docs/OTA-SECURITY.md).
 
 # Pi84 signed over-the-air updates (v0.4.4)
 

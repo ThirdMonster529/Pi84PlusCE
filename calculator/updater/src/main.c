@@ -85,10 +85,15 @@ static void draw(void){
     const char *label=stage==CONNECTING?"Connecting":stage==CHECKING?"Checking":stage==RESTARTING?"Waiting for Pi":stage==DOWNLOADING?"Downloading":stage==VERIFYING?"Verifying":stage==INSTALLING?"Installing":stage==FAILED?"Update stopped":stage==STORED?"Already installed":"Finished";
     text(label,12,123,stage==FAILED?9:stage==RESULT||stage==STORED?7:6);
     wrapped(status,12,139,4);
-    snprintf(line,sizeof line,"Updater free RAM: %lu KB",free_ram/1024);text(line,12,190,5);
+    if(stage<=INSTALLING){
+        box(0,183,320,28,1);text("DO NOT POWER OFF",12,185,8);
+        text("Power loss may corrupt Pi SD card.",12,198,4);
+    }else{
+        snprintf(line,sizeof line,"Updater free RAM: %lu KB",free_ram/1024);text(line,12,190,5);
+    }
     box(0,211,320,29,1);
     if(stage==RESULT||stage==FAILED||stage==STORED)text(stage==STORED?"ENTER: open newer  CLEAR: exit":"ENTER: return to Pi84   CLEAR: exit",8,221,5);
-    else if(stage==INSTALLING)text("Do not power off",10,221,8);
+    else if(stage==INSTALLING)text("Installing - keep both devices powered",10,221,8);
     else text("CLEAR: cancel   Keep USB connected",10,221,5);
     gfx_SwapDraw();animated+=6;last_draw=clock();
 }
@@ -265,7 +270,7 @@ int main(void){
     if(err==USB_SUCCESS){disconnected();usb_Cleanup();}
     gfx_End();kb_Reset();
     if(install){
-        os_ClrHome();printf("Installing Pi84 update...\nDo not power off.\n");
+        os_ClrHome();printf("Installing Pi84 update...\nDO NOT POWER OFF.\nPower loss may corrupt\nthe Raspberry Pi SD card.\n");
         uint8_t result=rx_commit(&rx);
         if(result==UP_COMMITTED){
             os_ClrHome();printf("Update installed!\nOpening Pi84...\n");

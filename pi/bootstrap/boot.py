@@ -9,6 +9,7 @@ from pathlib import Path
 
 import ota
 import rollback
+from power_storage import require_persistent
 from manual_ota import ManualOTA
 
 LOG=logging.getLogger("pi84.boot")
@@ -51,7 +52,7 @@ def run_backend(runtime, probation=False):
                 if ota.version_number(pending["old"])<ota.version_number(pending["new"]):
                     try:rollback.remember(ota.RELEASES/pending["old"],ota.RELEASES/pending["new"])
                     except (OSError,ValueError):LOG.warning("Could not remember previous release for manual rollback.")
-            ota.PENDING.unlink(missing_ok=True)
+            ota.durable_unlink(ota.PENDING)
             confirmed=True
             LOG.info("New release survived startup probation.")
         staged=bridge.poll(probation and not confirmed)
@@ -70,6 +71,7 @@ def run_backend(runtime, probation=False):
 def main():
     logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     signal.signal(signal.SIGTERM,stopped);signal.signal(signal.SIGINT,stopped)
+    require_persistent()
     ota.recover_pending()
     old=ota.CURRENT.resolve()
     new=None

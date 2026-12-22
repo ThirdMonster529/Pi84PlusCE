@@ -143,6 +143,7 @@ static uint8_t serial_buffer[4096], tx_buf[P_FRAME];
 static uint16_t tx_len, tx_pos;
 static parser_t parser;
 static bool update_checked=false,launch_updater=false,prompt_capable=false;
+static uint8_t update_activity;
 static bool offer_select,offer_key_ready,update_probe;
 static uint32_t offered_version,deferred_version;
 static bool update_capable, update_flow, update_manual, update_wait_restart;
@@ -613,14 +614,14 @@ static void draw_power(void) {
         if(power_choice==i)outline(8,y,304,34,COLOR_HIGHLIGHT);
         text_at(items[i],18,y+13,COLOR_WHITE);
     }
-    wrap_at("Safely stop or restart Linux. Saved conversations remain on the Pi.",14,171,292,COLOR_MUTED,3);
+    wrap_at("Shut down before using a power switch. Never cut power during an update.",14,171,292,COLOR_WARN,3);
     text_at("UP/DOWN  ENTER  CLEAR back",17,224,COLOR_MUTED);
 }
 static void draw_power_confirm(void) {
     header("Confirm Pi power action");
     rounded(8,43,304,150,COLOR_AI);
     text_at(power_choice?"Shut down the Pi?":"Restart the Pi?",18,56,COLOR_WHITE);
-    wrap_at(power_choice?"This will stop Linux and disconnect Wi-Fi and the calculator. Wait for shutdown to finish before removing power.":
+    wrap_at(power_choice?"Linux will halt and disconnect. Wait for complete shutdown before switching off. Cutting power early can corrupt the SD card.":
             "This will restart Linux. Wi-Fi and USB will disconnect temporarily. The calculator can reconnect after boot.",
             18,78,282,COLOR_WARN,6);
     if(job==JOB_POWER)text_at("Sending power request...",18,164,COLOR_MUTED);
@@ -631,7 +632,7 @@ static void draw_power_confirm(void) {
 static void draw_power_result(void) {
     header(power_choice?"Shutdown requested":"Restart requested");
     rounded(8,47,304,133,COLOR_AI);
-    wrap_at(power_choice?"Linux accepted the shutdown request. Wait for the Pi to finish shutting down and stop SD card activity before disconnecting power.":
+    wrap_at(power_choice?"Shutdown requested, NOT complete yet. Keep power connected until Linux has halted and SD activity has stopped. A disconnected USB link alone is not proof.":
             "Linux accepted the restart request. It may take a minute or more for the Pi to boot and reconnect. Return to chat when ready.",
             18,62,282,COLOR_WHITE,8);
     footer_button(5,310,"CLEAR / ENTER: back to chat",true);
@@ -825,6 +826,12 @@ static void draw_live(void) {
     text_at("CLEAR: close camera",100,200,COLOR_MUTED);
     if(live_shutter)text_at("Capturing...",122,211,COLOR_FOCUS);
 }
+static void power_warning(int y){
+    rect(0,y,320,28,COLOR_BAR);outline(1,y+1,318,26,COLOR_WARN);
+    const char *a="DO NOT POWER OFF",*b="Power loss may corrupt the Pi SD card.";
+    text_at(a,160-(int)gfx_GetStringWidth(a)/2,y+4,COLOR_WARN);
+    text_at(b,160-(int)gfx_GetStringWidth(b)/2,y+16,COLOR_WHITE);
+}
 static void draw_update_offer(void){
     char line[48];
     rounded(23,58,280,132,COLOR_SHADOW);
@@ -836,7 +843,8 @@ static void draw_update_offer(void){
              (unsigned)(offered_version>>16),(unsigned)((offered_version>>8)&255),
              (unsigned)(offered_version&255));
     text_at(line,160-(int)gfx_GetStringWidth(line)/2,82,COLOR_FOCUS);
-    wrap_at("Install now or keep using this version. You can update later from MODE.",32,99,256,COLOR_MUTED,3);
+    text_at("DO NOT POWER OFF DURING UPDATE",33,99,COLOR_WARN);
+    wrap_at("Power loss may corrupt the Pi SD card.",32,112,256,COLOR_WHITE,2);
     rounded(32,139,120,24,offer_select?COLOR_AI:COLOR_FOCUS);
     rounded(168,139,120,24,offer_select?COLOR_FOCUS:COLOR_AI);
     outline(offer_select?168:32,139,120,24,COLOR_WHITE);
@@ -850,9 +858,10 @@ static void draw_update(void) {
     char line[64];
     snprintf(line,sizeof line,"Calculator: v%s / slot %c",PI84_VERSION_STR,'A'+PI84_SLOT);
     text_at(line,12,38,COLOR_MUTED);
-    wrap_at(notice[0]?notice:"Checking for updates...",12,128,296,COLOR_WHITE,5);
+    if(job==JOB_UPDATE||update_wait_restart||update_activity)power_warning(61);
+    wrap_at(notice[0]?notice:"Checking for updates...",12,117,296,COLOR_WHITE,6);
     if(update_wait_restart)text_at("Waiting for Pi to come back online",12,190,COLOR_MUTED);
-    else if(job==JOB_UPDATE)text_at("Do not unplug calculator",12,190,COLOR_MUTED);
+    else if(job==JOB_UPDATE)text_at("Keep power and USB connected",12,190,COLOR_MUTED);
     text_at(job==JOB_UPDATE?"CLEAR: cancel":update_wait_restart?"CLEAR: return to chat":"ENTER or CLEAR: back",12,223,COLOR_MUTED);
 }
 static void draw_info(void) {
@@ -927,6 +936,10 @@ static void draw(void) {
         case SCREEN_POWER_CONFIRM:draw_power_confirm();break;
         case SCREEN_POWER_RESULT:draw_power_result();break;case SCREEN_TOOLS:draw_tools();break;
     }
+    // Don't block input while the background download is running, but
+    // keep the warning visible across menus and chat until cleared by Pi.
+    if(screen!=SCREEN_UPDATE&&(update_activity||auto_restart||update_wait_restart))
+        power_warning(0);
     gfx_SwapDraw();
     dirty=false;last_draw=clock();
 }
@@ -1112,11 +1125,15 @@ static void status_packet(const uint8_t *data,uint16_t n) {
     ai_ready=ready;pi_seen=true;last_status=clock();
 }
 static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
+    if(kind==P_UPDATE_ACTIVITY&&id==0&&n==1&&data[0]<=2){
+        if(update_activity!=data[0]){update_activity=data[0];dirty=true;}
+        return;
+    }
     if(kind==P_RESTART_QUERY&&id==0&&n==5&&data[0]<=1){
         if(pi_seen&&!auto_restart&&!exiting&&screen==SCREEN_CHAT&&job==JOB_NONE&&
            !offered_version&&!photo_attached&&!selecting&&!menu_from_edit&&page_ready&&
            elapsed(last_input,10000)&&tx_pos==tx_len&&queue_packet(P_RESTART_IDLE,0,data,n)){
-            if(data[0]==1){auto_restart=true;auto_restart_at=clock();note("Pi updating - reconnecting shortly");}
+            if(data[0]==1){if(update_activity)update_activity=2;auto_restart=true;auto_restart_at=clock();note("Pi updating - DO NOT POWER OFF");}
         }
         return;
     }
@@ -1684,6 +1701,7 @@ static void press(kb_lkey_t key) {
             if(!power_confirm){screen=SCREEN_POWER;notice[0]=0;}
             else if(!power_capable)note("Pi is not connected or needs update");
             else if(photo_attached)note("Discard attached photo first");
+            else if(update_activity)note("Update in progress. Do not power off.");
             else {uint8_t action=power_choice;begin(P_POWER,&action,1,JOB_POWER);}
         }
     } else if(screen==SCREEN_POWER_RESULT) {

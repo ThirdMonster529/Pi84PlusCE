@@ -70,6 +70,9 @@ class History:
     def db(self):
         db = sqlite3.connect(self.path, timeout=8)
         db.execute("PRAGMA foreign_keys=ON")
+        # EXTRA provides directory synchronization for rollback journals.
+        # SQLite treats it like FULL when a database is already in WAL mode.
+        db.execute("PRAGMA synchronous=EXTRA")
         try:
             with db:
                 yield db
