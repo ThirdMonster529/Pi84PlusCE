@@ -14,7 +14,7 @@ from serial.tools import list_ports
 
 from . import appearance, auto_ota
 from . import protocol as p
-from . import camera, groq, update_assets, preferences, calc_ota, remote_update, system_info, providers, tools_panel, graphing, terminal as ssh_terminal
+from . import camera, groq, update_assets, preferences, calc_ota, remote_update, system_info, providers, tools_panel, terminal as ssh_terminal
 from . import __version__
 from .history import History, LIST_SIZE
 
@@ -342,12 +342,14 @@ class Session:
                 if data is not None:
                     self.emit(p.SYSTEM_STATE,frame.request,data,cancel)
                     if frame.payload:self.emit(p.SYSTEM_EXTRA,frame.request,system_info.extended(self.cfg.get("wlan")),cancel)
-            elif frame.kind == p.GRAPH:
-                data=graphing.render(frame.payload,cancel)
-                if data is not None:self.emit(p.GRAPH_STATE,frame.request,data,cancel)
             elif frame.kind == p.TERMINAL:
                 if not frame.payload:raise ValueError("Terminal action missing.")
                 action,raw=frame.payload[0],frame.payload[1:]
+                expected=None
+                if action==5:  # v0.5.1: checked line submission
+                    if not raw or raw[0]&~7:raise ValueError("Terminal input flags.")
+                    expected,raw=raw[0],raw[1:]
+                    action=1
                 if action not in range(5) or (action!=1 and raw):raise ValueError("Terminal action.")
                 if action==0:
                     self.close_terminal()
@@ -355,10 +357,13 @@ class Session:
                     self.ssh=ssh_terminal.Terminal(self.cfg.path.parent)
                 if action==3:self.close_terminal()
                 if self.ssh:
-                    output=self.ssh.exchange(action,raw,cancel)
+                    output=self.ssh.exchange(action,raw,cancel,expected=expected)
                     if not output[0]:self.close_terminal()
-                else:output=b"\0SSH session closed."
-                self.emit(p.TERMINAL_TEXT,frame.request,output,cancel)
+                else:output=bytes((0,ssh_terminal.SECRET))+b"SSH session closed."
+                if self.reported_slot and self.reported_slot[1]>=0x501:
+                    self.emit(p.TERMINAL_STATE,frame.request,output,cancel)
+                else:  # v0.5.0 clients retain their original one-byte header.
+                    self.emit(p.TERMINAL_TEXT,frame.request,output[:1]+output[2:],cancel)
             elif frame.kind == p.POWER:
                 self.close_live()
                 with self.automatic.power_guard() if self.automatic else contextlib.nullcontext():
@@ -576,7 +581,7 @@ class Session:
                 self.emit(p.DONE, frame.request)
             elif frame.kind in (p.CHAT, p.CAPTURE, p.IMAGE_CHAT, p.UPDATE_CHECK,
                                 p.PREF_SET,p.CHAT_LIST,p.CHAT_OPEN,p.CHAT_PAGE,p.CHAT_RENAME,
-                                p.CHAT_DELETE,p.EDIT_CHAT,p.LIVE_FRAME,p.LIVE_STOP,p.CHAT_CURRENT,p.USAGE_GET,p.NEW_CHAT,p.SAVED_PHOTO,p.CHAT_MOVE,p.SYSTEM_GET,p.POWER,p.TOOL_LIST,p.TOOL_ACTION,p.ROLLBACK,p.LOOK_GET,p.LOOK_SET,p.GRAPH,p.TERMINAL):
+                                p.CHAT_DELETE,p.EDIT_CHAT,p.LIVE_FRAME,p.LIVE_STOP,p.CHAT_CURRENT,p.USAGE_GET,p.NEW_CHAT,p.SAVED_PHOTO,p.CHAT_MOVE,p.SYSTEM_GET,p.POWER,p.TOOL_LIST,p.TOOL_ACTION,p.ROLLBACK,p.LOOK_GET,p.LOOK_SET,p.TERMINAL):
                 cancel = threading.Event()
                 self.active = (frame.request, cancel)
                 if frame.kind in (p.UPDATE_CHECK,p.ROLLBACK):

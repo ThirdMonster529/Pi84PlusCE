@@ -1,10 +1,6 @@
-# Pi84 v0.4.8 — power-protection release candidate
+# Pi84 v0.5.1 — streamlined apps and SSH (candidate)
 
-**Not yet published.** Keep stable power during any update; sudden power loss can corrupt the microSD card. This candidate adds explicit update warnings, blocks software shutdown during update writes, improves durable storage and offers optional RAM-backed logs and a guarded read-only-root deployment. See [power protection](docs/POWER-PROTECTION.md). Existing installations need a separate reviewed stable bootstrap/service-unit upgrade and manual replacement of P84UPD.8xp to receive all protections. The last released version is v0.4.7; no signing key or OTA trust format changes.
-
-## v0.5.0 — Apps & platform (candidate)
-
-Eight-app Home, dedicated AI Chat, independent camera preview, interactive graph, expanded system monitor, optional authenticated local SSH and optional Brave internet search. Existing signed OTA and power safeguards remain; no community plugin runtime. See [platform guide](docs/PLATFORM.md).
+Six-app Home: AI Chat, Camera, System, SSH, Settings and Power. The standalone web search and duplicate graphing apps are removed; no search API account is needed. SSH now supports responsive inline line editing, normal visible commands, password-aware masking, and corrected terminal line breaks. See [platform guide](docs/PLATFORM.md). Existing signed OTA, chats, settings and power safeguards remain. Do not disconnect power during updates.
 
 ## TI-84 Plus CE AI chat
 

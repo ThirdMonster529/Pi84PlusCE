@@ -24,9 +24,7 @@ static const topic_t topics[]={
     {"Dashboard and gallery","MODE > Local dashboard: expiring HTTPS address/PIN. Same Wi-Fi; verify certificate fingerprint. 2nd closes. MODE > Image gallery views saved photos."},
     {"Rollback","MODE > Rollback update confirms retained Pi runtime (requires hardened bootstrap). After restart hold 2nd launching PI84 to choose older verified slot. New signed update can follow."},
     {"Recovery and privacy","Keep old slot on failure; hold 2nd launching PI84. Chats/photos live on Pi; submitted content sent to chosen provider. Official OTA needs your trusted signing key."},
-    {"Interactive graph","Home > Graph. ALPHA edit: x^2;sin(x) (two curves), radians. Arrows pan, +/- zoom, ENTER reset, 2nd trace first curve. CLEAR returns. Samples approximate; no AI."},
-    {"SSH terminal","Owner enables local Linux account on Pi. ENTER edits/submits line, MODE masks/unmasks, 2nd interrupts, CLEAR closes. Login required; no remote hosts. Full guide on website."},
-    {"Internet search","Owner configures Brave API token on Pi. Type search, ENTER, select result. ENTER on details opens draft; send only if wanted. Unverified snippets; URLs not loaded."},
+    {"SSH terminal","Owner enables local Linux account. ENTER edits/submits; commands visible, login and common password prompts masked. MODE masks other prompts. UP/DOWN scroll, 2nd interrupts, CLEAR cancels/closes. Login required."},
 };
 uint8_t guide_count(void){return (uint8_t)(sizeof topics/sizeof topics[0]);}
 const char *guide_title(uint8_t i){return topics[i<guide_count()?i:0].title;}
