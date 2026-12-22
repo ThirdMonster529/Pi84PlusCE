@@ -1,3 +1,11 @@
+# Pi84 v0.5.1 candidate validation — 2026-12-21
+
+- [Unsigned CI build](https://github.com/ThirdMonster529/Pi84PlusCE/actions/runs/50973485007) compiled both actual calculator slots, launcher, updater and runtime with pinned CEdev v15.0. All **170 regression tests** (including 14 new terminal/stream/UI/wire tests and the earlier signed OTA tests), runtime self-test and shell syntax checks passed. The release job was skipped.
+- P84A: 46,831-byte file / 46,755-byte OTA payload; P84B: 46,849 / 46,773. Both fit the unchanged 48,000-byte OTA limit. P84UPD: 16,599 bytes; 26,264 bytes code/data and 6,949 bytes static RAM.
+- Verified GitHub artifact ZIP SHA-256: `2254c7fc4a2712fa7f69dc551b155f65a73eee0bf7332708d0570d283ab84c18`. All eight checksums, manifest/runtime matching, strict extraction and source comparison passed. Synced the generated calculator files and metadata from this passing build.
+- Real isolated Linux PTYs, host C UI tests and emulated calculator wire verified prompt separation, nonblocking polling, masking transitions, stale line rejection, legacy replies and removal of old requests. Physical TI/Pi responsiveness, actual OpenSSH account authentication and on-device UI rendering remain to be verified. Password prompt detection after login is best effort; manually mask unusual prompts.
+- No production signing key used; no merge or OTA publication during testing.
+
 # Pi84 v0.5.0 candidate validation — 2026-12-21
 
 - 14 isolated new host tests passed. GitHub's additional PTY integration test verified v0.4.8 feature negotiation, graph/system frames and refusal of unconfigured terminal/search.
