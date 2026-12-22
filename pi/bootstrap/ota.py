@@ -120,6 +120,41 @@ def inventory(root, *, allow_cache=False):
 
 
 
+def sync_dir(path):
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY)
+    try:os.fsync(fd)
+    finally:os.close(fd)
+
+
+def sync_tree(root):
+    """Flush every verified file, then directories from the leaves up."""
+    root=secure_dir(root)
+    dirs=[root]
+    for path in root.rglob("*"):
+        st=path.lstat()
+        if stat.S_ISDIR(st.st_mode):
+            dirs.append(secure_dir(path))
+        elif stat.S_ISREG(st.st_mode):
+            fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            try:
+                actual=os.fstat(fd)
+                if (not stat.S_ISREG(actual.st_mode) or actual.st_uid!=os.geteuid()
+                        or actual.st_nlink!=1 or actual.st_mode & 0o022):
+                    raise ValueError("Unsafe release file during sync.")
+                os.fsync(fd)
+            finally:os.close(fd)
+        else:raise ValueError("Unsafe release entry during sync.")
+    for path in sorted(dirs,key=lambda p:len(p.parts),reverse=True):
+        sync_dir(path)
+
+
+def durable_unlink(path):
+    path=Path(path)
+    try:path.unlink()
+    except FileNotFoundError:return
+    sync_dir(path.parent)
+
+
 def atomic_json(path,data):
     path=Path(path)
     fd,name=tempfile.mkstemp(prefix=".pi84-",dir=path.parent)
@@ -129,6 +164,7 @@ def atomic_json(path,data):
             f.flush()
             os.fsync(f.fileno())
         os.replace(name,path)
+        sync_dir(path.parent)
     finally:
         if os.path.exists(name):os.unlink(name)
 
@@ -151,9 +187,7 @@ def activate(path,link=CURRENT):
     os.symlink(str(path.resolve()),tmp)
     os.replace(tmp,link)
     # Persist the symlink directory entry before announcing activation.
-    fd=os.open(link.parent,os.O_DIRECTORY)
-    try:os.fsync(fd)
-    finally:os.close(fd)
+    sync_dir(link.parent)
 
 
 def check_download_url(url):
@@ -261,12 +295,14 @@ def stage(repo,public,current,releases=RELEASES,failed_file=FAILED,download_fn=d
         if destination.exists():
             if inventory(destination)!=expected:
                 raise ValueError("Existing release does not match signed files.")
+            sync_tree(destination)
         else:
             temp.chmod(0o755)
+            # Flush the complete signed payload before publishing its name.
+            # A durable pending marker and current-link switch occur later.
+            sync_tree(temp)
             os.rename(temp,destination)
-        fd=os.open(releases,os.O_DIRECTORY)
-        try:os.fsync(fd)
-        finally:os.close(fd)
+        sync_dir(releases)
         return destination
     finally:
         if temp.exists():shutil.rmtree(temp)
@@ -291,7 +327,7 @@ def recover_pending(current=CURRENT,releases=RELEASES,pending=PENDING,failed=FAI
         except (ValueError,TypeError,AttributeError):blocked=new
         atomic_json(failed,{"version":blocked})
         LOG.warning("Recovered interrupted or unhealthy release %s",new)
-    Path(pending).unlink(missing_ok=True)
+    durable_unlink(pending)
 
 
 def check_configured_update(current=CURRENT,releases=RELEASES,state=STATE):

@@ -6,6 +6,17 @@ from pathlib import Path
 
 from .calc_ota import atomic_json, read_json, TransferError
 
+def outstanding():
+    """A cancelled/timed-out wait may leave the stable bootstrap writing."""
+    value=os.environ.get("PI84_OTA_BRIDGE")
+    if not value:return False
+    folder=Path(value)
+    req=read_json(folder/"request.json",{})
+    resp=read_json(folder/"response.json",{})
+    return (isinstance(req,dict) and req.get("action") in ("check","rollback")
+            and bool(req.get("id")) and (not isinstance(resp,dict) or resp.get("id")!=req["id"]))
+
+
 def check(cancel, progress, directory=None, action="check"):
     # A runtime received by an older bootstrap must never attempt to activate
     # itself. The local installer upgrades the stable bootstrap once.

@@ -52,7 +52,7 @@ jobs:
           set -euo pipefail
           PYTHONPATH=pi python -m unittest discover -s tests -v
           PYTHONPATH=pi python -m pi84 --self-test
-          for f in pi/install.sh pi/doctor.sh pi/native/install.sh pi/upgrade-bootstrap.sh; do bash -n "$f"; done
+          for f in pi/install.sh pi/doctor.sh pi/native/install.sh pi/upgrade-bootstrap.sh pi/power-protection.sh; do bash -n "$f"; done
       - name: Prepare unsigned release artifact and notes
         shell: bash
         run: |

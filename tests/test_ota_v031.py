@@ -280,7 +280,7 @@ class BridgeTests(unittest.TestCase):
             original_mark=ota.mark_pending
             original_activate=ota.activate
             # recover_pending internally invokes ota.activate with two arguments.
-            with patch.object(boot,"stopping",False),patch.object(boot,"run_backend",side_effect=fake_run),patch.object(boot.signal,"signal"),patch.object(ota,"CURRENT",current),patch.object(ota,"check_configured_update",return_value=None),patch.object(ota,"recover_pending",side_effect=recover),patch.object(ota,"mark_pending",side_effect=lambda a,b:original_mark(a,b,pending)),patch.object(ota,"activate",side_effect=lambda path,link=current:original_activate(path,link)):
+            with patch.object(boot,"stopping",False),patch.object(boot,"require_persistent"),patch.object(boot,"run_backend",side_effect=fake_run),patch.object(boot.signal,"signal"),patch.object(ota,"CURRENT",current),patch.object(ota,"check_configured_update",return_value=None),patch.object(ota,"recover_pending",side_effect=recover),patch.object(ota,"mark_pending",side_effect=lambda a,b:original_mark(a,b,pending)),patch.object(ota,"activate",side_effect=lambda path,link=current:original_activate(path,link)):
                 self.assertEqual(boot.main(),0)
                 self.assertEqual(runs,[(old,False),(new,True),(old,False)])
                 self.assertEqual(current.resolve(),old)

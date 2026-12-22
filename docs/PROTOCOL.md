@@ -264,3 +264,14 @@ The signed-runtime scheduler reuses the existing root-owned update bridge. It ne
 - Without a compatible attached calculator, automatic activation is deferred until the serial port has been absent for at least 15 seconds and no previous worker or recent calculator transfer remains. Manual update ACKs keep their existing semantics.
 
 The calculator's periodic metadata probe is still local only; after the Pi activates a signed release, its offer/dismiss workflow applies unchanged.
+
+
+## v0.4.8 optional update activity indication
+
+Pi sends kind 163 (UPDATE_ACTIVITY), request ID 0, one byte: 0 = no known
+update activity, 1 = checking/staging/manual update, 2 = restarting or
+startup probation. Sent only to chat slots reporting v0.4.8 or newer.
+The calculator displays a warning while active and retains it across a
+disconnect until a compatible response clears it. This is advisory, not
+a hardware power-off permission, and does not alter the authenticated
+release format or calculator transfer protocol.

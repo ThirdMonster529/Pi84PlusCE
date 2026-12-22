@@ -2,6 +2,7 @@
 Description=Pi84 calculator AI and local setup
 Wants=NetworkManager.service
 After=NetworkManager.service
+RequiresMountsFor=/opt/pi84-bootstrap /opt/pi84-runtime /var/lib/pi84 /etc/NetworkManager/system-connections /var/lib/NetworkManager
 
 [Service]
 Type=simple
@@ -17,7 +18,8 @@ UMask=0077
 NoNewPrivileges=true
 ProtectHome=true
 ProtectSystem=full
-PrivateTmp=true
+# Bounded private temporary files (camera and signature verification).
+TemporaryFileSystem=/tmp:rw,nosuid,nodev,mode=1777,size=48M /var/tmp:rw,nosuid,nodev,mode=1777,size=8M
 TimeoutStopSec=60
 
 [Install]

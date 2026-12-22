@@ -5,6 +5,8 @@ upgrade=0
 if [[ $# -eq 1 && "$1" == "--upgrade" ]]; then upgrade=1; elif [[ $# -ne 0 ]]; then echo "Usage: sudo bash install.sh [--upgrade]"; exit 2; fi
 if [[ $EUID -ne 0 ]]; then echo "Run: sudo bash install.sh"; exit 1; fi
 if ! command -v apt-get >/dev/null; then echo "Use Raspberry Pi OS Bookworm or Trixie Lite."; exit 1; fi
+python3 -E -B bootstrap/power_storage.py --maintenance
+echo "IMPORTANT: keep Pi and calculator powered throughout installation or updates."
 apt-get update
 apt-get install -y --no-install-recommends python3-serial python3-requests python3-pil network-manager dnsmasq-base ca-certificates openssl
 if { ! command -v rpicam-still >/dev/null && ! command -v libcamera-still >/dev/null; } || { ! command -v rpicam-vid >/dev/null && ! command -v libcamera-vid >/dev/null; }; then
@@ -31,7 +33,9 @@ if [[ ! -d "$runtime" ]]; then
   find "$stage/pi84" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
   (cd "$stage" && python3 -E -B -m pi84 --self-test)
   chmod 0755 "$stage"
+  sync -f "$stage"
   mv "$stage" "$runtime"
+  sync -f /opt/pi84-runtime
 else
   (cd "$runtime" && python3 -E -B -m pi84 --self-test)
 fi
@@ -64,8 +68,10 @@ install -m 0644 systemd/pi84.service /etc/systemd/system/pi84.service
 install -m 0644 systemd/90-pi84.rules /etc/udev/rules.d/90-pi84.rules
 udevadm control --reload-rules
 systemctl enable --now NetworkManager.service
+sync -f /opt
+sync -f /etc/systemd/system
 systemctl daemon-reload
-(cd /opt/pi84-current && python3 -m pi84 --print-setup)
+(cd /opt/pi84-current && python3 -E -B -m pi84 --print-setup)
 systemctl enable pi84.service
 echo
 echo "Pi84 installed. Start it when ready with: sudo systemctl start pi84"

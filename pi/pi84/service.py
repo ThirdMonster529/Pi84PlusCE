@@ -47,6 +47,21 @@ class Session:
         self.update_request = None
         self.restart_until = 0
         self.reported_slot = None
+        self.update_activity_sent = None
+        self.next_activity_check = 0
+
+    def notify_update_activity(self):
+        # Old calculator programs use the existing protocol unchanged.
+        if not self.automatic or not self.reported_slot or self.reported_slot[1] < 0x408:
+            return
+        now = time.monotonic()
+        if now < self.next_activity_check:
+            return
+        self.next_activity_check = now + .5
+        activity = self.automatic.activity()
+        if activity != self.update_activity_sent:
+            self.emit(p.UPDATE_ACTIVITY, payload=bytes((activity,)))
+            self.update_activity_sent = activity
 
     def ensure_history(self):
         if self.store is None:
@@ -321,7 +336,8 @@ class Session:
                     self.emit(p.SYSTEM_STATE,frame.request,data,cancel)
             elif frame.kind == p.POWER:
                 self.close_live()
-                system_info.schedule_power(frame.payload, self.cfg.path.parent, cancel)
+                with self.automatic.power_guard() if self.automatic else contextlib.nullcontext():
+                    system_info.schedule_power(frame.payload, self.cfg.path.parent, cancel)
             elif frame.kind == p.LIVE_STOP:
                 self.close_live()
                 self.image=None
@@ -470,6 +486,9 @@ class Session:
             self.prefs()
             self.emit(p.UPDATE_CAPS,payload=b"\x01")
             self.emit(p.FEATURES,payload=b"\x7f")
+            self.update_activity_sent = None
+            self.next_activity_check = 0
+            self.notify_update_activity()
             return
         if not self.handshake:
             return
@@ -482,6 +501,8 @@ class Session:
                 self.ota_journal.running(*report)
                 self.reported_slot=report[:2]
                 self.emit(p.UPDATE_REPORT_OK)
+                self.next_activity_check = 0
+                self.notify_update_activity()
             except ValueError:
                 LOG.warning("Invalid calculator update report ignored")
             return
@@ -556,7 +577,9 @@ class Session:
                 data = port.read(min(4096, max(1, port.in_waiting)))
                 for frame in self.decoder.feed(data):
                     self.handle(frame)
-                if self.automatic:self.automatic.tick(self)
+                if self.automatic:
+                    self.automatic.tick(self)
+                    self.notify_update_activity()
         finally:
             self.closed.set()
             with self.lock:

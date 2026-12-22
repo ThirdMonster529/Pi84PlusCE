@@ -1,5 +1,6 @@
 import json
 import os
+from .durability import replace_synced
 import tempfile
 import threading
 from pathlib import Path
@@ -96,7 +97,7 @@ class Config:
                 stream.write("\n")
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(name, self.path)
+            replace_synced(name, self.path)
         finally:
             if os.path.exists(name):
                 os.unlink(name)

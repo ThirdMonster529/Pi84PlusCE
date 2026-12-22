@@ -1,3 +1,11 @@
+## v0.4.8 (candidate) — 2026-12-21
+
+- Prominent warnings during calculator and Pi updates; never remove power during an update.
+- Block software shutdown/restart while checking, staging or activating an update.
+- Flush durable settings, history, update records and staged runtime before activation.
+- Bounded RAM temporary files, opt-in volatile journal and guarded persistent-state compatibility with a read-only root.
+- Existing installations require a separate reviewed bootstrap/service-unit refresh and manual P84UPD replacement. No automatic partitioning or root overlay enablement.
+
 ## v0.4.7 (candidate) — 2026-12-21
 
 - Strict Ed25519 trust configuration, HTTPS transport and manifest validation.

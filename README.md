@@ -1,6 +1,6 @@
-# Pi84 v0.4.7 — security release candidate
+# Pi84 v0.4.8 — power-protection release candidate
 
-**Not yet published.** This candidate preserves the existing OTA signing key and calculator wire format. The fixed bootstrap hardening needs a one-time locally reviewed `sudo bash upgrade-bootstrap.sh` from the Pi source directory; see [OTA security review](docs/OTA-SECURITY.md). The checked-in binaries and runtime are synchronized to the [successful unsigned CI build](https://github.com/ThirdMonster529/Pi84PlusCE/actions/runs/50924360813). Physical hardware validation and owner-approved signing are still required. The last released version is v0.4.6.
+**Not yet published.** Keep stable power during any update; sudden power loss can corrupt the microSD card. This candidate adds explicit update warnings, blocks software shutdown during update writes, improves durable storage and offers optional RAM-backed logs and a guarded read-only-root deployment. See [power protection](docs/POWER-PROTECTION.md). Existing installations need a separate reviewed stable bootstrap/service-unit upgrade and manual replacement of P84UPD.8xp to receive all protections. The last released version is v0.4.7; no signing key or OTA trust format changes.
 
 ## TI-84 Plus CE AI chat
 

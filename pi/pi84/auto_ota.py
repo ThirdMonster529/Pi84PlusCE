@@ -66,6 +66,29 @@ class AutomaticOTA:
         except OSError:
             LOG.warning("Could not save automatic OTA status")
 
+    def activity(self):
+        """Advisory status; zero means no known write/activation in progress.
+        It is NOT proof that the device is safe to electrically disconnect.
+        """
+        if self.restarting or self.pending_path.exists():
+            return 2
+        if remote_update.outstanding() or (self.state and self.state[0] in ("checking", "manual_check")):
+            return 1
+        return 0
+
+    @contextlib.contextmanager
+    def power_guard(self):
+        # Share the staging/apply lease. A software power request must not
+        # interrupt writing the staged runtime or race activation.
+        if not self.lock.acquire(blocking=False):
+            raise system_info.PowerError("Update in progress. Do not power off.")
+        try:
+            if self.restarting or self.pending_path.exists() or self.manual_waiting.is_set() or remote_update.outstanding():
+                raise system_info.PowerError("Update in progress. Do not power off.")
+            yield
+        finally:
+            self.lock.release()
+
     def available(self):
         return self.network.ota_available() and not self.pending_path.exists() and not self.shutdown.is_set()
 
@@ -119,8 +142,8 @@ class AutomaticOTA:
                     break
             if not acquired:
                 raise calc_ota.TransferError("Update request cancelled.")
-            if self.restarting:
-                raise calc_ota.TransferError("Pi update restarting. Please wait.")
+            if self.restarting or system_info.power_pending():
+                raise calc_ota.TransferError("Pi restarting or shutting down. Please wait.")
             # A new bridge check invalidates the prior staged token.
             self.ticket = self.challenge = None
             self.wait_idle = False
@@ -142,7 +165,7 @@ class AutomaticOTA:
 
     def _check(self):
         with self.lock:
-            if self.restarting or self.manual_waiting.is_set() or not self.available():
+            if self.restarting or self.manual_waiting.is_set() or system_info.power_pending() or not self.available():
                 return
             self.last_check = time.time()
             self.status("checking", "Checking signed GitHub release")

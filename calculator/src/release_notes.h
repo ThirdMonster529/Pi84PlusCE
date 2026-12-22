@@ -2,6 +2,6 @@
 #ifndef PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_DATE "2026-12-21"
-#define PI84_PREVIOUS_VERSION "0.4.6"
-#define PI84_RELEASE_CHANGES "- Official GitHub releases still require the existing Ed25519 signing key and SHA-256 archive verification. No signing key rotation or calculator wire changes.\n\n- Optional local stable bootstrap upgrade adds strict manifest parsing, pinned-key checks, HTTPS GitHub download restrictions and exact staged-file checks before activation.\n\n- Update status reports whether the hardened stable bootstrap is installed. Previous A/B slots and existing settings remain compatible.\n\n- The calculator still trusts its connected Pi. CRC protects transfers from corruption, not from an untrusted USB host."
+#define PI84_PREVIOUS_VERSION "0.4.7"
+#define PI84_RELEASE_CHANGES "- IMPORTANT: DO NOT POWER OFF during any Pi84 update. Removing power can corrupt the Raspberry Pi SD card. Keep both devices powered and USB connected until installation and restart finish.\n\n- On compatible calculator builds, background update checks and probation display a warning. The existing safe power menu refuses shutdown requests while the update bridge is busy.\n\n- Durable settings, appearance, SQLite transactions and OTA staging reduce power-loss risk. A one-time local bootstrap upgrade installs the new staging durability and bounded temporary storage.\n\n- Optional read-only-root protection requires a separate persistent ext4 volume. It is never enabled automatically. Replace P84UPD manually once for the new updater warning."
 #endif

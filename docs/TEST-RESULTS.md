@@ -1,3 +1,8 @@
+# Pi84 v0.4.8 candidate validation — 2026-12-21
+
+- Ten isolated host tests passed: root storage guard, required maintenance mode, durable file and directory ordering, staged tree flushing, SQLite synchronous mode, canceled update bridge protection, and exclusive software power guard.
+- Physical calculator rendering, SD power-cut resilience, switch wiring and a provisioned read-only-root deployment require hardware testing. No production signing key is used for candidate testing.
+
 # Pi84 v0.4.7 candidate host validation — 2026-12-21
 
 - 24 isolated security tests passed using real OpenSSL ephemeral Ed25519 keys, inert fixtures, and mocked HTTP. Rejection checks include corrupt signatures and archives, foreign signing keys, signed downgrades, tampered failed-release records, unsigned cache files, links, malformed manifests, changed staged files, and altered manual assets. Tests preserve the running runtime.
