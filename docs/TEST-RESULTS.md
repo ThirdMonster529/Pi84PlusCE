@@ -1,3 +1,11 @@
+# Pi84 v0.5.0 candidate validation — 2026-12-21
+
+- 14 isolated new host tests passed. GitHub's additional PTY integration test verified v0.4.8 feature negotiation, graph/system frames and refusal of unconfigured terminal/search.
+- [Unsigned CI build 42](https://github.com/ThirdMonster529/Pi84PlusCE/actions/runs/50965725696) compiled the real calculator binaries with pinned CEdev v15.0. All **164 automated tests**, runtime self-test and shell checks passed. Release job skipped.
+- P84A: 47,767-byte file / 47,691-byte OTA payload; P84B: 47,782 / 47,706. Both under the unchanged 48,000-byte limit. P84UPD: 16,598 bytes, code/data 26,264 and static RAM 6,949. A first build correctly refused an oversized payload; condensed built-in help and retained detailed platform docs.
+- Artifact ZIP SHA-256 verified against GitHub: `b711668f49fd6401f9948b9daf3f57e44879a0760c326400a40de653e1768ef5`. All eight package checksums, manifest/runtime verification, strict extraction, and bundled source comparisons passed. Checked-in binaries and generated metadata synchronized from that tested artifact.
+- Pi Zero W on-device responsiveness, camera, physical controls, actual free calculator RAM, authenticated SSH login, and a live Brave account need hardware/integration testing. No production key was used. No merge, signing or OTA publication during candidate testing.
+
 # Pi84 v0.4.8 candidate validation — 2026-12-21
 
 - Ten isolated host tests passed: root storage guard, required maintenance mode, durable file and directory ordering, staged tree flushing, SQLite synchronous mode, canceled update bridge protection, and exclusive software power guard.
