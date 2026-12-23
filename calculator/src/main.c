@@ -49,7 +49,7 @@
 #define COLOR_SWATCH 14
 #define COLOR_TRANSPARENT 255
 
-typedef enum { SCREEN_CHAT, SCREEN_EDIT, SCREEN_PREVIEW, SCREEN_MENU, SCREEN_INFO, SCREEN_PREF, SCREEN_LIST, SCREEN_USAGE, SCREEN_LIVE, SCREEN_TOKEN, SCREEN_UPDATE, SCREEN_GUIDE, SCREEN_RELEASE_NOTES, SCREEN_THEME, SCREEN_SETUP_CONFIRM, SCREEN_DISPLAY, SCREEN_SYSTEM, SCREEN_POWER, SCREEN_POWER_CONFIRM, SCREEN_POWER_RESULT, SCREEN_TOOLS, SCREEN_COLOR, SCREEN_HOME, SCREEN_TERMINAL } screen_t;
+typedef enum { SCREEN_CHAT, SCREEN_EDIT, SCREEN_PREVIEW, SCREEN_MENU, SCREEN_INFO, SCREEN_PREF, SCREEN_LIST, SCREEN_USAGE, SCREEN_LIVE, SCREEN_TOKEN, SCREEN_UPDATE, SCREEN_GUIDE, SCREEN_RELEASE_NOTES, SCREEN_THEME, SCREEN_SETUP_CONFIRM, SCREEN_DISPLAY, SCREEN_SYSTEM, SCREEN_POWER, SCREEN_POWER_CONFIRM, SCREEN_POWER_RESULT, SCREEN_TOOLS, SCREEN_COLOR, SCREEN_HOME, SCREEN_TERMINAL, SCREEN_AI_HOME, SCREEN_SETTINGS } screen_t;
 typedef enum { JOB_NONE, JOB_CHAT, JOB_CAPTURE, JOB_OTHER, JOB_UPDATE, JOB_PAGE, JOB_LIST, JOB_PREF, JOB_USAGE, JOB_LIVE, JOB_RENAME, JOB_SYSTEM, JOB_POWER, JOB_TOOL, JOB_LOOK, JOB_TERMINAL } job_t;
 typedef struct {
     char body[MSG_CAP+1];
@@ -95,8 +95,8 @@ static int16_t system_temp;
 static uint16_t system_total,system_available;
 static uint8_t system_cpu;
 static clock_t last_system;
-static bool platform_capable,home_menu,standalone_camera,system_home,power_home;
-static uint8_t home_tile,system_disk=255,system_signal=255;
+static bool platform_capable,standalone_camera,system_home,power_home;
+static uint8_t hub_tiles[3],system_disk=255,system_signal=255;
 static char system_ip[16]="--";
 static term_ui_t term;
 static bool term_modern;
@@ -133,7 +133,7 @@ static char input[INPUT_CAP+1];
 static uint16_t input_len, cursor;
 static uint8_t typing_mode; // 0 lower, 1 upper, 2 numeric
 static uint8_t symbol_mode;
-static screen_t screen=SCREEN_HOME;
+static screen_t screen=SCREEN_HOME,menu_parent=SCREEN_SETTINGS;
 static uint8_t selection=1, preview_select=1, menu_select=0;
 static int scroll=0;
 static bool follow=true, dirty=true, exiting=false;
@@ -465,38 +465,61 @@ typedef enum {
     MENU_EXIT, MENU_INFO, MENU_SYSTEM, MENU_WIFI, MENU_SAVED, MENU_NEW, MENU_SEARCH, MENU_FAVORITES,
     MENU_GALLERY, MENU_AI, MENU_PROVIDER, MENU_INSTRUCTIONS, MENU_THEME, MENU_DISPLAY,
     MENU_GUIDE, MENU_UPDATE,MENU_LATEST, MENU_ROLLBACK,MENU_TOKEN, MENU_USAGE,
-    MENU_DASHBOARD,MENU_POWER, MENU_SETUP, MENU_COUNT
+    MENU_DASHBOARD,MENU_POWER, MENU_SETUP, MENU_SSH, MENU_COUNT
 } menu_item_t;
 static const char *const menu_items[MENU_COUNT]={
     "Exit Pi84","Connection information","Pi system information","Wi-Fi manager","Saved conversations","New conversation",
     "Search conversations","Favorite prompts","Image gallery","AI settings","AI providers","Custom instructions",
     "Themes","Display settings","User guide","Check for update","Latest update","Rollback update",
-    "Token limit","Token / rate usage","Local dashboard","Pi power menu","Start Wi-Fi / API setup"
+    "Token limit","Token / rate usage","Local dashboard","Pi power menu","Start Wi-Fi / API setup","SSH terminal"
 };
+typedef enum { G_WIFI,G_LOOK,G_UPDATE,G_ADVANCED,G_HELP,G_CONNECT,G_TOOLS,G_AI,G_CHAT,G_EDIT,G_DIRECT } menu_group_t;
+static const uint8_t groups[][10]={
+    {MENU_WIFI,MENU_SETUP,255},
+    {MENU_THEME,MENU_DISPLAY,255},
+    {MENU_UPDATE,MENU_LATEST,255},
+    {MENU_SSH,MENU_DASHBOARD,MENU_ROLLBACK,255},
+    {MENU_GUIDE,255},
+    {MENU_INFO,255},
+    {MENU_SEARCH,MENU_FAVORITES,MENU_GALLERY,255},
+    {MENU_AI,MENU_PROVIDER,MENU_INSTRUCTIONS,MENU_TOKEN,255},
+    {MENU_AI,MENU_PROVIDER,MENU_TOKEN,MENU_USAGE,MENU_FAVORITES,MENU_THEME,MENU_DISPLAY,MENU_SETUP,MENU_UPDATE,255},
+    {MENU_AI,MENU_TOKEN,MENU_USAGE,MENU_FAVORITES,MENU_THEME,MENU_DISPLAY,MENU_GUIDE,MENU_LATEST,255},
+};
+static const char *const group_titles[]={"Internet & Wi-Fi","Appearance","Software update","Advanced","Help","Connection","Chat tools","AI settings","Chat options","Draft options"};
+static uint8_t menu_group=G_WIFI;
+static uint8_t menu_count(void){if(menu_group==G_DIRECT)return 0;uint8_t n=0;while(groups[menu_group][n]!=255)n++;return n;}
+static void open_group(uint8_t g,screen_t parent){
+    menu_group=g;menu_parent=parent;menu_select=menu_top=0;screen=SCREEN_MENU;notice[0]=0;
+}
+static screen_t menu_leaf_back(void){return menu_group==G_DIRECT?menu_parent:SCREEN_MENU;}
 #define MENU_VISIBLE 6
 static bool menu_available(uint8_t i) {
     if(menu_from_edit&&i!=MENU_AI&&i!=MENU_THEME&&i!=MENU_DISPLAY&&i!=MENU_GUIDE&&i!=MENU_LATEST&&i!=MENU_TOKEN&&i!=MENU_USAGE&&i!=MENU_FAVORITES)return false;
     if(!modern&&(i==MENU_AI||i==MENU_SAVED||i==MENU_TOKEN||i==MENU_USAGE))return false;
     if(i==MENU_SYSTEM&&!system_capable)return false;
+    if(i==MENU_SSH&&(!pi_seen||!platform_capable||photo_attached))return false;
     if(i==MENU_WIFI||i==MENU_SEARCH||i==MENU_FAVORITES||i==MENU_GALLERY||i==MENU_PROVIDER||i==MENU_INSTRUCTIONS||i==MENU_DASHBOARD||i==MENU_ROLLBACK)
         if(!tools_capable||photo_attached)return false;
     if(i==MENU_POWER&&(!power_capable||photo_attached))return false;
     return true;
 }
 static void draw_menu(void) {
-    header("Settings");
+    if(menu_group==G_DIRECT){screen=SCREEN_AI_HOME;return;}
+    header(group_titles[menu_group]);
+    uint8_t total=menu_count();
     if(menu_select<menu_top)menu_top=menu_select;
     if(menu_select>=menu_top+MENU_VISIBLE)menu_top=menu_select-(MENU_VISIBLE-1);
-    for(uint8_t j=0;j<MENU_VISIBLE&&menu_top+j<MENU_COUNT;j++) {
-        uint8_t i=menu_top+j;
+    for(uint8_t j=0;j<MENU_VISIBLE&&menu_top+j<total;j++) {
+        uint8_t i=groups[menu_group][menu_top+j];
         int y=32+j*28;rounded(10,y,291,25,COLOR_AI);
-        if(menu_select==i)outline(10,y,291,25,COLOR_HIGHLIGHT);
+        if(menu_select==menu_top+j)outline(10,y,291,25,COLOR_HIGHLIGHT);
         text_at(i==MENU_FAVORITES&&menu_from_edit?"Save draft as favorite":menu_items[i],21,y+9,menu_available(i)?COLOR_WHITE:COLOR_MUTED);
     }
-    draw_scrollbar(309,32,165,MENU_COUNT,MENU_VISIBLE,menu_top);
+    draw_scrollbar(309,32,165,total,MENU_VISIBLE,menu_top);
     if(notice[0])wrap_at(notice,12,203,296,COLOR_WARN,1);
     text_at("UP/DOWN  ENTER  CLEAR: back",12,224,COLOR_MUTED);
-    char page[14];snprintf(page,sizeof page,"%u/%u",(unsigned)menu_select+1,(unsigned)MENU_COUNT);
+    char page[14];snprintf(page,sizeof page,"%u/%u",(unsigned)menu_select+1,(unsigned)total);
     text_at(page,308-(int)gfx_GetStringWidth(page),224,COLOR_MUTED);
 }
 static void draw_setup_confirm(void) {
@@ -874,7 +897,7 @@ static void draw_info(void) {
         text_at("Password:",12,142,COLOR_MUTED); text_at(setup_password,84,142,COLOR_WHITE);
         text_at("Portal: http://10.42.0.1",12,157,COLOR_WHITE);
         text_at("If the portal does not open, type the URL.",12,174,COLOR_MUTED);
-    } else text_at("MODE > Wi-Fi / API setup to configure.",12,120,COLOR_MUTED);
+    } else text_at("Settings > Wi-Fi & Internet to set up.",12,120,COLOR_MUTED);
     text_at("Calculator v" PI84_VERSION_STR,12,207,COLOR_MUTED);
     text_at("CLEAR: back",118,224,COLOR_MUTED);
 }
@@ -912,23 +935,26 @@ static void draw_tools(void){
         text_at("ENTER confirm     CLEAR cancel",15,197,COLOR_WHITE);
     }
 }
+static uint8_t hub_index(void){return screen==SCREEN_AI_HOME?1:screen==SCREEN_SETTINGS?2:0;}
 static void draw_home(void){
-    static const char *const names[]={"AI Chat","Camera","System","SSH","Settings","Power"};
-    static const char *const glyphs[]={"AI","CAM","CPU",">_","SET","PWR"};
-    header("Pi84 | Home");
+    static const char *const names[3][6]={
+        {"AI Assistant","Camera","Device info","Settings","Power","Exit Pi84"},
+        {"Continue chat","New chat","Saved chats","Chat tools","AI settings","Usage & limits"},
+        {"Wi-Fi & Internet","Appearance","Software update","Advanced","Help","Connection"}
+    };
+    static const char *const titles[]={"Pi84 | Home","AI Assistant","Settings"};
+    uint8_t h=hub_index();
+    header(titles[h]);
     for(uint8_t i=0;i<6;i++){
-        int x=9+103*(i%3),y=35+84*(i/3);
-        rounded(x,y,96,76,COLOR_AI);
-        if(i==home_tile)outline(x,y,96,76,COLOR_HIGHLIGHT);
-        rounded(x+25,y+8,46,41,COLOR_INPUT);
-        if(i==1)camera_icon(x+40,y+21,COLOR_FOCUS);
-        else if(i==2){for(uint8_t k=0;k<4;k++)rect(x+34+7*k,y+39-(k+1)*5,5,(k+1)*5,COLOR_FOCUS);}
-        else text_at(glyphs[i],x+48-(int)gfx_GetStringWidth(glyphs[i])/2,y+25,COLOR_FOCUS);
-        text_at(names[i],x+48-(int)gfx_GetStringWidth(names[i])/2,y+58,COLOR_WHITE);
+        int x=9+154*(i%2),y=32+56*(i/2);
+        rounded(x,y,148,50,i==hub_tiles[h]?COLOR_INPUT:COLOR_AI);
+        if(i==hub_tiles[h]){outline(x,y,148,50,COLOR_HIGHLIGHT);rect(x+5,y+12,3,26,COLOR_FOCUS);}
+        const char *name=names[h][i];
+        text_at(name,x+74-(int)gfx_GetStringWidth(name)/2,y+21,COLOR_WHITE);
     }
     if(notice[0])wrap_at(notice,10,201,300,COLOR_WARN,1);
-    text_at("ENTER open | MODE settings | CLEAR exit",8,224,COLOR_MUTED);
-    if(offered_version)draw_update_offer();
+    text_at(h?"Arrows select | ENTER open | CLEAR back":"ENTER open | MODE settings | CLEAR exit",8,224,COLOR_MUTED);
+    if(screen==SCREEN_HOME&&offered_version)draw_update_offer();
 }
 static void wipe_terminal_input(void){
     // Clear the entire buffer, not just the visible password/draft.
@@ -974,7 +1000,7 @@ static void draw_terminal(void){
 static void draw(void) {
     if(screen!=SCREEN_LIVE||!live_valid||!live_zoom)gfx_FillScreen(COLOR_BG);
     switch(screen) {
-        case SCREEN_HOME:draw_home();break;
+        case SCREEN_HOME:case SCREEN_AI_HOME:case SCREEN_SETTINGS:draw_home();break;
         case SCREEN_TERMINAL:draw_terminal();break;
         case SCREEN_CHAT:draw_chat();if(offered_version)draw_update_offer();break;
         case SCREEN_EDIT:draw_edit();break;
@@ -1162,7 +1188,7 @@ static void disconnected(void) {
     if(job!=JOB_NONE) job_failure(job==JOB_UPDATE?"USB disconnected before update completed.":"USB disconnected");
     if(moving)cancel_move();
     camera_capable=platform_capable=move_capable=system_capable=power_capable=system_loaded=tools_capable=custom_vision=false;
-    if(screen==SCREEN_TERMINAL){wipe_terminal_input();term_reset(&term);screen=SCREEN_HOME;incoming_text[0]=0;}
+    if(screen==SCREEN_TERMINAL){wipe_terminal_input();term_reset(&term);screen=SCREEN_MENU;incoming_text[0]=0;}
     system_disk=system_signal=255;strcpy(system_ip,"--");
     update_capable=prompt_capable=report_confirmed=update_signal_pending=false;
     offered_version=0;
@@ -1384,7 +1410,7 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
     else if(kind==P_DONE && job!=JOB_CAPTURE) {
         if(job==JOB_TERMINAL){
             uint8_t action=term.inflight;term.inflight=TERM_IDLE;
-            if(action==TERM_CLOSE){term_reset(&term);wipe_terminal_input();incoming_text[0]=0;screen=SCREEN_HOME;}
+            if(action==TERM_CLOSE){term_reset(&term);wipe_terminal_input();incoming_text[0]=0;screen=SCREEN_MENU;}
             job=JOB_NONE;active_id=0;if(action!=TERM_POLL)dirty=true;return;
         }
         if(job==JOB_TOOL){
@@ -1481,11 +1507,11 @@ static void service_usb(void) {
         auto_restart=false;pi_seen=ai_ready=false;photo_attached=false;update_checked=false;modern=page_ready=false;
         if(screen==SCREEN_PREVIEW||screen==SCREEN_LIVE) screen=standalone_camera?SCREEN_HOME:SCREEN_CHAT;
         offered_version=0;strcpy(status,"NO PI");update_capable=prompt_capable=report_confirmed=false;camera_capable=platform_capable=move_capable=system_capable=power_capable=system_loaded=tools_capable=custom_vision=false;
-    if(screen==SCREEN_TERMINAL){wipe_terminal_input();term_reset(&term);screen=SCREEN_HOME;incoming_text[0]=0;}
+    if(screen==SCREEN_TERMINAL){wipe_terminal_input();term_reset(&term);screen=SCREEN_MENU;incoming_text[0]=0;}
     system_disk=system_signal=255;strcpy(system_ip,"--");
         if(moving)cancel_move();
         if(job!=JOB_NONE) job_failure("Pi stopped responding");
-        if(screen==SCREEN_TERMINAL){incoming_text[0]=0;screen=SCREEN_HOME;}
+        if(screen==SCREEN_TERMINAL){incoming_text[0]=0;screen=SCREEN_MENU;}
         dirty=true;
     }
     if(auto_restart&&elapsed(auto_restart_at,15000)){auto_restart=false;update_checked=false;note("Pi reconnecting - check again shortly");}
@@ -1624,118 +1650,11 @@ static void edit_key(kb_lkey_t key){
             insert_char(c);break;
         }
 }
-static void press(kb_lkey_t key) {
-    dirty=true;
-    if(auto_restart)return;
-    if((screen==SCREEN_CHAT||screen==SCREEN_HOME)&&offered_version){
-        if(!offer_key_ready)return;
-        if(key==kb_KeyLeft)offer_select=false;
-        else if(key==kb_KeyRight)offer_select=true;
-        else if(key==kb_KeyClear||key==kb_KeyEnter){
-            bool install=key==kb_KeyEnter&&offer_select;
-            uint32_t v=offered_version;
-            offered_version=0;
-            // Remember dismissals AND attempted releases. If the user boots
-            // the older slot after an unsuccessful upgrade, it stays usable.
-            if(v>deferred_version)deferred_version=v;
-            ti_SetGCBehavior(theme_before_gc,theme_after_gc);
-            bool saved=update_deferred_save(deferred_version);
-            ti_SetGCBehavior(NULL,NULL);
-            if(install)open_updater(false);
-            else note(saved?"Update dismissed. MODE to update later.":"Dismissed for this session. MODE to update later.");
-        }
-        return;
-    }
-    if(screen==SCREEN_HOME){
-        if(job!=JOB_NONE)return;
-        if(key==kb_KeyLeft)home_tile=(home_tile+5)%6;
-        else if(key==kb_KeyRight)home_tile=(home_tile+1)%6;
-        else if(key==kb_KeyUp||key==kb_KeyDown)home_tile=(home_tile+3)%6;
-        else if(key==kb_KeyClear)exiting=true;
-        else if(key==kb_KeyMode||key==kb_KeyEnter){
-            uint8_t i=key==kb_KeyMode?4:home_tile;notice[0]=0;
-            if(i==0){screen=SCREEN_CHAT;standalone_camera=false;home_menu=menu_from_edit=false;}
-            else if(i==4){screen=SCREEN_MENU;home_menu=true;menu_from_edit=false;menu_select=MENU_INFO;menu_top=0;}
-            else if(!pi_seen)note("Connect Pi first");
-            else if(i==2){system_home=true;screen=SCREEN_SYSTEM;system_loaded=false;request_system();}
-            else if(i==5){if(power_capable){power_home=true;screen=SCREEN_POWER;power_choice=0;}else note("Power unavailable");}
-            else if(!platform_capable)note("Update Pi to v0.5.1");
-            else if(i==1){standalone_camera=true;saved_photo_view=photo_attached=false;screen=SCREEN_LIVE;live_valid=live_exit=live_shutter=false;last_live=clock()-CLOCKS_PER_SEC;}
-            else if(i==3){incoming_text[0]=0;doc_scroll=0;term_reset(&term);term_modern=false;wipe_terminal_input();screen=SCREEN_TERMINAL;term.pending=TERM_START;}
-        }
-        return;
-    }
-    if(screen==SCREEN_TERMINAL){
-        // Key presses are local; a background poll never blocks the editor.
-        if(term.editing){
-            if(key==kb_KeyEnter){term_enter(&term);term.follow=true;}
-            else if(key==kb_KeyClear){term_cancel(&term);wipe_terminal_input();}
-            else if(key==kb_KeyMode){if(!term.secret||!term_modern)term.mask=!term.mask;}
-            else edit_key(key);
-        }else if(key==kb_KeyClear){
-            wipe_terminal_input();term_cancel(&term);
-            if(pi_seen&&(term.alive||job==JOB_TERMINAL))term.pending=TERM_CLOSE;
-            else if(pi_seen&&term.inflight==TERM_IDLE)term.pending=TERM_CLOSE;
-            else {incoming_text[0]=0;screen=SCREEN_HOME;}
-        }else if(key==kb_KeyEnter){
-            if(term_enter(&term)){wipe_terminal_input();tool_edit=TE_TERMINAL;rename_id=edit_id=0;notice[0]=0;}
-        }else if(key==kb_Key2nd&&term.alive&&term.pending==TERM_IDLE)term.pending=TERM_INTERRUPT;
-        else if(key==kb_KeyUp||key==kb_KeyDown){
-            uint16_t max=document_max_scroll(incoming_text,char_width);
-            doc_scroll=document_move(doc_scroll,key==kb_KeyUp?-1:1,max);
-            term.follow=doc_scroll==max;
-        }
-        return;
-    }
-    if(screen==SCREEN_CHAT) {
-        notice[0]=0;
-        if(selecting) {
-            if(key==kb_KeyClear||key==kb_Key2nd){selecting=false;return;}
-            if(key==kb_KeyUp&&selected_message)selected_message--;
-            else if(key==kb_KeyDown&&selected_message+1<count)selected_message++;
-            else if(key==kb_KeyEnter&&job==JOB_NONE){choose_message();return;}
-            else if(key==kb_KeyRight&&job==JOB_NONE&&selected_message<count&&messages[selected_message].photo){
-                uint8_t b[4];put32(b,messages[selected_message].id);
-                if(begin(P_SAVED_PHOTO,b,4,JOB_CAPTURE)){saved_photo_view=true;selecting=false;}
-                return;
-            }
-            scroll_selected();return;
-        }
-        if(key==kb_Key2nd&&modern&&count&&job==JOB_NONE){selecting=true;selected_message=count-1;scroll_selected();}
-        else if(key==kb_KeyLeft) selection=0;
-        else if(key==kb_KeyRight) selection=1;
-        else if(key==kb_KeyUp) {
-            if(modern&&page_more&&scroll==0&&job==JOB_NONE&&page_num<65535)go_page(page_num+1);
-            else {follow=false;scroll-=28;clamp_scroll();}
-        } else if(key==kb_KeyDown) {
-            if(modern&&page_num>0&&scroll>=max_scroll()&&job==JOB_NONE)go_page(page_num-1);
-            else {scroll+=28;clamp_scroll();follow=scroll>=max_scroll();}
-        }
-        else if(key==kb_KeyMode&&job==JOB_NONE) {screen=SCREEN_MENU;home_menu=false;menu_from_edit=false;menu_select=menu_top=0;}
-        else if(key==kb_KeyClear) {
-            if(job!=JOB_NONE) {
-                if(queue_packet(P_CANCEL,active_id,NULL,0)) job_failure("Cancelled");
-                else note("USB busy - press CLEAR again");
-            } else if(photo_attached) drop_photo();
-            else {screen=SCREEN_HOME;menu_from_edit=false;home_menu=false;}
-        } else if(key==kb_KeyEnter&&job==JOB_NONE) {
-            if(selection==0) {
-                if(modern&&!camera_allowed())note("Select a vision model for camera");
-                else if(!ai_ready) note("AI offline - MODE for setup");
-                else if(modern){standalone_camera=false;saved_photo_view=false;photo_attached=false;screen=SCREEN_LIVE;live_valid=live_exit=live_shutter=false;last_live=clock()-CLOCKS_PER_SEC;}
-                else if(begin(P_CAPTURE,NULL,0,JOB_CAPTURE)){saved_photo_view=false;photo_attached=false;preview_received=0;}
-            } else if(ai_ready) open_edit();
-            else note("AI offline - MODE for setup");
-        }
-    } else if(screen==SCREEN_MENU) {
-        if(job==JOB_TOOL)return;
-        if(key==kb_KeyUp&&menu_select)menu_select--;
-        else if(key==kb_KeyDown&&menu_select<MENU_COUNT-1)menu_select++;
-        else if(key==kb_KeyClear||key==kb_KeyMode){screen=menu_from_edit?SCREEN_EDIT:home_menu?SCREEN_HOME:SCREEN_CHAT;menu_from_edit=false;notice[0]=0;}
-        else if(key==kb_KeyEnter&&job==JOB_NONE) {
-            notice[0]=0;
-            if(!menu_available(menu_select)){note(menu_from_edit?"Close editor first":"Connect Pi to use this option");return;}
-            switch(menu_select){
+static void activate_menu(uint8_t action){
+    notice[0]=0;
+    if(!menu_available(action)){note(menu_from_edit?"Close editor first":"Connect Pi to use this option");return;}
+            switch(action){
+                case MENU_SSH:incoming_text[0]=0;doc_scroll=0;term_reset(&term);term_modern=false;wipe_terminal_input();screen=SCREEN_TERMINAL;term.pending=TERM_START;break;
                 case MENU_EXIT:exiting=true;break;
                 case MENU_INFO:screen=SCREEN_INFO;break;
                 case MENU_WIFI:get_tools(TK_WIFI,0);break;
@@ -1770,6 +1689,132 @@ static void press(kb_lkey_t key) {
                 case MENU_LATEST:doc_scroll=0;screen=SCREEN_RELEASE_NOTES;break;
                 default:break;
             }
+}
+
+static void press(kb_lkey_t key) {
+    dirty=true;
+    if(auto_restart)return;
+    if((screen==SCREEN_CHAT||screen==SCREEN_HOME)&&offered_version){
+        if(!offer_key_ready)return;
+        if(key==kb_KeyLeft)offer_select=false;
+        else if(key==kb_KeyRight)offer_select=true;
+        else if(key==kb_KeyClear||key==kb_KeyEnter){
+            bool install=key==kb_KeyEnter&&offer_select;
+            uint32_t v=offered_version;
+            offered_version=0;
+            // Remember dismissals AND attempted releases. If the user boots
+            // the older slot after an unsuccessful upgrade, it stays usable.
+            if(v>deferred_version)deferred_version=v;
+            ti_SetGCBehavior(theme_before_gc,theme_after_gc);
+            bool saved=update_deferred_save(deferred_version);
+            ti_SetGCBehavior(NULL,NULL);
+            if(install)open_updater(false);
+            else note(saved?"Update dismissed. MODE to update later.":"Dismissed for this session. MODE to update later.");
+        }
+        return;
+    }
+    if(screen==SCREEN_HOME||screen==SCREEN_AI_HOME||screen==SCREEN_SETTINGS){
+        if(job!=JOB_NONE)return;
+        uint8_t h=hub_index(),*tile=&hub_tiles[h];
+        if(key==kb_KeyLeft)*tile=(*tile+5)%6;
+        else if(key==kb_KeyRight)*tile=(*tile+1)%6;
+        else if(key==kb_KeyUp)*tile=(*tile+4)%6;
+        else if(key==kb_KeyDown)*tile=(*tile+2)%6;
+        else if(key==kb_KeyClear){if(h)screen=SCREEN_HOME;else exiting=true;}
+        else if(key==kb_KeyMode){screen=SCREEN_SETTINGS;menu_from_edit=false;}
+        else if(key==kb_KeyEnter){
+            uint8_t i=*tile;notice[0]=0;menu_from_edit=false;
+            if(h==2){open_group(i,SCREEN_SETTINGS);}
+            else if(h==1){
+                if(i==0){screen=SCREEN_CHAT;standalone_camera=false;}
+                else if(i==3)open_group(G_TOOLS,SCREEN_AI_HOME);
+                else if(i==4)open_group(G_AI,SCREEN_AI_HOME);
+                else {
+                    if(!pi_seen){note("Connect your Pi first");return;}
+                    menu_group=G_DIRECT;menu_parent=SCREEN_AI_HOME;
+                    activate_menu(i==1?MENU_NEW:i==2?MENU_SAVED:MENU_USAGE);
+                }
+            }else if(i==0)screen=SCREEN_AI_HOME;
+            else if(i==3)screen=SCREEN_SETTINGS;
+            else if(i==5)exiting=true;
+            else if(!pi_seen)note("Connect your Pi first");
+            else if(i==2){if(system_capable){system_home=true;screen=SCREEN_SYSTEM;system_loaded=false;request_system();}else note("Device info unavailable");}
+            else if(i==4){if(power_capable){power_home=true;screen=SCREEN_POWER;power_choice=0;}else note("Power unavailable");}
+            else if(!platform_capable)note("Update Pi software first");
+            else if(i==1){standalone_camera=true;saved_photo_view=photo_attached=false;screen=SCREEN_LIVE;live_valid=live_exit=live_shutter=false;last_live=clock()-CLOCKS_PER_SEC;}
+        }
+        return;
+    }
+    if(screen==SCREEN_TERMINAL){
+        // Key presses are local; a background poll never blocks the editor.
+        if(term.editing){
+            if(key==kb_KeyEnter){term_enter(&term);term.follow=true;}
+            else if(key==kb_KeyClear){term_cancel(&term);wipe_terminal_input();}
+            else if(key==kb_KeyMode){if(!term.secret||!term_modern)term.mask=!term.mask;}
+            else edit_key(key);
+        }else if(key==kb_KeyClear){
+            wipe_terminal_input();term_cancel(&term);
+            if(pi_seen&&(term.alive||job==JOB_TERMINAL))term.pending=TERM_CLOSE;
+            else if(pi_seen&&term.inflight==TERM_IDLE)term.pending=TERM_CLOSE;
+            else {incoming_text[0]=0;screen=SCREEN_MENU;}
+        }else if(key==kb_KeyEnter){
+            if(term_enter(&term)){wipe_terminal_input();tool_edit=TE_TERMINAL;rename_id=edit_id=0;notice[0]=0;}
+        }else if(key==kb_Key2nd&&term.alive&&term.pending==TERM_IDLE)term.pending=TERM_INTERRUPT;
+        else if(key==kb_KeyUp||key==kb_KeyDown){
+            uint16_t max=document_max_scroll(incoming_text,char_width);
+            doc_scroll=document_move(doc_scroll,key==kb_KeyUp?-1:1,max);
+            term.follow=doc_scroll==max;
+        }
+        return;
+    }
+    if(screen==SCREEN_CHAT) {
+        notice[0]=0;
+        if(selecting) {
+            if(key==kb_KeyClear||key==kb_Key2nd){selecting=false;return;}
+            if(key==kb_KeyUp&&selected_message)selected_message--;
+            else if(key==kb_KeyDown&&selected_message+1<count)selected_message++;
+            else if(key==kb_KeyEnter&&job==JOB_NONE){choose_message();return;}
+            else if(key==kb_KeyRight&&job==JOB_NONE&&selected_message<count&&messages[selected_message].photo){
+                uint8_t b[4];put32(b,messages[selected_message].id);
+                if(begin(P_SAVED_PHOTO,b,4,JOB_CAPTURE)){saved_photo_view=true;selecting=false;}
+                return;
+            }
+            scroll_selected();return;
+        }
+        if(key==kb_Key2nd&&modern&&count&&job==JOB_NONE){selecting=true;selected_message=count-1;scroll_selected();}
+        else if(key==kb_KeyLeft) selection=0;
+        else if(key==kb_KeyRight) selection=1;
+        else if(key==kb_KeyUp) {
+            if(modern&&page_more&&scroll==0&&job==JOB_NONE&&page_num<65535)go_page(page_num+1);
+            else {follow=false;scroll-=28;clamp_scroll();}
+        } else if(key==kb_KeyDown) {
+            if(modern&&page_num>0&&scroll>=max_scroll()&&job==JOB_NONE)go_page(page_num-1);
+            else {scroll+=28;clamp_scroll();follow=scroll>=max_scroll();}
+        }
+        else if(key==kb_KeyMode&&job==JOB_NONE) {menu_from_edit=false;open_group(G_CHAT,SCREEN_CHAT);}
+        else if(key==kb_KeyClear) {
+            if(job!=JOB_NONE) {
+                if(queue_packet(P_CANCEL,active_id,NULL,0)) job_failure("Cancelled");
+                else note("USB busy - press CLEAR again");
+            } else if(photo_attached) drop_photo();
+            else {screen=SCREEN_AI_HOME;menu_from_edit=false;}
+        } else if(key==kb_KeyEnter&&job==JOB_NONE) {
+            if(selection==0) {
+                if(modern&&!camera_allowed())note("Select a vision model for camera");
+                else if(!ai_ready) note("AI offline - MODE for setup");
+                else if(modern){standalone_camera=false;saved_photo_view=false;photo_attached=false;screen=SCREEN_LIVE;live_valid=live_exit=live_shutter=false;last_live=clock()-CLOCKS_PER_SEC;}
+                else if(begin(P_CAPTURE,NULL,0,JOB_CAPTURE)){saved_photo_view=false;photo_attached=false;preview_received=0;}
+            } else if(ai_ready) open_edit();
+            else note("AI offline - MODE for setup");
+        }
+    } else if(screen==SCREEN_MENU) {
+        if(job==JOB_TOOL)return;
+        if(key==kb_KeyUp&&menu_select)menu_select--;
+        else if(key==kb_KeyDown&&menu_select+1<menu_count())menu_select++;
+        else if(key==kb_KeyClear||key==kb_KeyMode){screen=menu_from_edit?SCREEN_EDIT:menu_parent;menu_from_edit=false;notice[0]=0;}
+        else if(key==kb_KeyEnter&&job==JOB_NONE) {
+            notice[0]=0;
+            if(menu_select<menu_count())activate_menu(groups[menu_group][menu_select]);
         }
     } else if(screen==SCREEN_TOOLS){
         if(job!=JOB_NONE)return;
@@ -1907,13 +1952,13 @@ static void press(kb_lkey_t key) {
             if(job==JOB_UPDATE){
                 if(queue_packet(P_CANCEL,active_id,NULL,0))job_failure("Update cancelled. Previous slot retained.");
             }else{
-                update_wait_restart=false;update_auto_blocked=true;screen=SCREEN_CHAT;
+                update_wait_restart=false;update_auto_blocked=true;screen=update_manual||rollback_request?menu_leaf_back():SCREEN_HOME;
             }
         }
     } else if(screen==SCREEN_PREF) {
         if(job!=JOB_NONE)return;
         notice[0]=0;
-        if(key==kb_KeyClear||key==kb_KeyMode)screen=SCREEN_MENU;
+        if(key==kb_KeyClear||key==kb_KeyMode)screen=menu_leaf_back();
         else if(key==kb_KeyUp&&pref_row)pref_row--;
         else if(key==kb_KeyDown&&pref_row<3)pref_row++;
         else if(key==kb_Key2nd)draft=(preference_t){0,1,1,1024};
@@ -1928,7 +1973,7 @@ static void press(kb_lkey_t key) {
     } else if(screen==SCREEN_TOKEN) {
         if(job!=JOB_NONE)return;
         notice[0]=0;
-        if(key==kb_KeyClear||key==kb_KeyMode)screen=SCREEN_MENU;
+        if(key==kb_KeyClear||key==kb_KeyMode)screen=menu_leaf_back();
         else if(key==kb_KeyEnter)save_pref();
         else if(key==kb_Key2nd)draft.limit=1024;
         else if(key==kb_KeyLeft||key==kb_KeyRight){
@@ -1938,7 +1983,7 @@ static void press(kb_lkey_t key) {
     } else if(screen==SCREEN_LIST) {
         if(job!=JOB_NONE)return;
         if(list_refresh){
-            if(key==kb_KeyClear||key==kb_KeyMode){list_refresh=false;list_focus_id=0;screen=SCREEN_CHAT;}
+            if(key==kb_KeyClear||key==kb_KeyMode){list_refresh=false;list_focus_id=0;screen=SCREEN_AI_HOME;}
             return;
         }
         if(moving) {
@@ -1960,7 +2005,7 @@ static void press(kb_lkey_t key) {
         else if(key==kb_KeyDown&&list_select<list_count)list_select++;
         else if(key==kb_KeyLeft&&list_page)go_list(list_page-1);
         else if(key==kb_KeyRight&&list_more&&list_page<65535)go_list(list_page+1);
-        else if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_CHAT;}
+        else if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_AI_HOME;}
         else if(key==kb_KeyDel&&list_select)confirm_delete=true;
         else if(key==kb_KeyAlpha&&list_select){open_edit();rename_id=chat_rows[list_select-1].id;strcpy(input,chat_rows[list_select-1].title);cursor=input_len=strlen(input);}
         else if(key==kb_Key2nd&&list_select){
@@ -1974,10 +2019,10 @@ static void press(kb_lkey_t key) {
             else if(begin(P_NEW_CHAT,NULL,0,JOB_PAGE)){screen=SCREEN_CHAT;page_ready=false;}
         }
     } else if(screen==SCREEN_USAGE) {
-        if(key==kb_KeyClear||key==kb_KeyMode)screen=SCREEN_MENU;
+        if(key==kb_KeyClear||key==kb_KeyMode)screen=menu_leaf_back();
         else if(key==kb_KeyEnter&&job==JOB_NONE)begin(P_USAGE_GET,NULL,0,JOB_USAGE);
     } else if(screen==SCREEN_INFO) {
-        if(key==kb_KeyClear||key==kb_KeyMode||key==kb_KeyEnter)screen=home_menu?SCREEN_HOME:SCREEN_CHAT;
+        if(key==kb_KeyClear||key==kb_KeyMode||key==kb_KeyEnter)screen=menu_leaf_back();
     } else if(screen==SCREEN_LIVE) {
         if(key==kb_KeyClear){
             if(job==JOB_CAPTURE&&queue_packet(P_CANCEL,active_id,NULL,0)){job_failure("Capture cancelled");}
@@ -2003,7 +2048,7 @@ static void press(kb_lkey_t key) {
         if(job==JOB_RENAME||job==JOB_TOOL)return;
         if(key==kb_KeyEnter) send_input();
         else if(key==kb_KeyClear){if(photo_attached) drop_photo();screen=tool_edit==TE_THEME_NAME?SCREEN_THEME:tool_edit?SCREEN_MENU:rename_id?SCREEN_LIST:SCREEN_CHAT;tool_edit=0;rename_id=edit_id=0;edit_photo=false;}
-        else if(key==kb_KeyMode&&!rename_id&&!edit_id&&!tool_edit){screen=SCREEN_MENU;menu_from_edit=true;menu_select=MENU_AI;menu_top=0;}
+        else if(key==kb_KeyMode&&!rename_id&&!edit_id&&!tool_edit){menu_from_edit=true;open_group(G_EDIT,SCREEN_EDIT);}
         else edit_key(key);
     }
 }

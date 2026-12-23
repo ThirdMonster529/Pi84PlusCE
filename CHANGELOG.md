@@ -1,3 +1,8 @@
+## 0.5.3 — 2026-12-23
+
+- Beginner-friendly Home, AI Assistant and categorized Settings; SSH moved into Advanced. Context-sensitive chat/draft options.
+- Retained camera, security, conversations and existing settings.
+
 ## 0.5.2 — 2026-12-22
 
 - New live camera Speed/Detail profiles, latest-frame capture and digital crop.
