@@ -1,3 +1,9 @@
+## 0.5.2 — 2026-12-22
+
+- New live camera Speed/Detail profiles, latest-frame capture and digital crop.
+- Faster compatible USB framing; read-only dashboard storage.
+- Explicit local signed retry for a held release; optional verified public key at fresh install.
+
 ## v0.5.1 — 2026-12-21 (candidate)
 
 - Remove standalone Graph and Brave web search apps, routes and setup; retain saved conversation search.

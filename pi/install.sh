@@ -1,8 +1,15 @@
 #!/bin/bash
 set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")"
 upgrade=0
-if [[ $# -eq 1 && "$1" == "--upgrade" ]]; then upgrade=1; elif [[ $# -ne 0 ]]; then echo "Usage: sudo bash install.sh [--upgrade]"; exit 2; fi
+official_key=""
+if [[ $# -eq 1 && "$1" == "--upgrade" ]]; then
+  upgrade=1
+elif [[ $# -eq 2 && "$1" == "--official-key" ]]; then
+  official_key="$(realpath -e -- "$2")"
+elif [[ $# -ne 0 ]]; then
+  echo "Usage: sudo bash install.sh [--upgrade | --official-key VERIFIED_PUBLIC_PEM]"; exit 2
+fi
+cd "$(dirname "${BASH_SOURCE[0]}")"
 if [[ $EUID -ne 0 ]]; then echo "Run: sudo bash install.sh"; exit 1; fi
 if ! command -v apt-get >/dev/null; then echo "Use Raspberry Pi OS Bookworm or Trixie Lite."; exit 1; fi
 python3 -E -B bootstrap/power_storage.py --maintenance
@@ -72,6 +79,9 @@ sync -f /opt
 sync -f /etc/systemd/system
 systemctl daemon-reload
 (cd /opt/pi84-current && python3 -E -B -m pi84 --print-setup)
+if [[ -n "$official_key" ]]; then
+  python3 -E -B /opt/pi84-bootstrap/configure.py ThirdMonster529/Pi84PlusCE "$official_key"
+fi
 systemctl enable pi84.service
 echo
 echo "Pi84 installed. Start it when ready with: sudo systemctl start pi84"

@@ -105,8 +105,11 @@ class Session:
                 self.emit(p.MESSAGE_DATA,request,body[start:start+p.MAX_PAYLOAD],cancel)
             self.emit(p.MESSAGE_END,request,cancel=cancel)
 
-    def send_preview(self, request, preview, cancel):
-        self.emit(p.PREVIEW_BEGIN,request,bytes([camera.WIDTH,camera.HEIGHT]),cancel)
+    def send_preview(self, request, preview, cancel, fast=False):
+        w,h=(camera.FAST_WIDTH,camera.FAST_HEIGHT) if fast else (camera.WIDTH,camera.HEIGHT)
+        if len(preview)!=w*h:
+            raise camera.CameraError("Invalid preview size.")
+        self.emit(p.PREVIEW_BEGIN,request,bytes([w,h]),cancel)
         for start in range(0,len(preview),p.MAX_PAYLOAD-2):
             self.emit(p.PREVIEW_DATA,request,start.to_bytes(2,"little")+preview[start:start+p.MAX_PAYLOAD-2],cancel)
 
@@ -372,14 +375,22 @@ class Session:
                 self.close_live()
                 self.image=None
             elif frame.kind == p.LIVE_FRAME:
-                if frame.payload not in (b"",b"\x01"):raise ValueError("Invalid viewfinder request.")
-                if not frame.payload and not providers.profile(self.cfg).vision:
+                raw=frame.payload
+                fast=zoom=False
+                if raw in (b"",b"\x01"):
+                    standalone=bool(raw)
+                elif (len(raw)==3 and self.reported_slot and self.reported_slot[1]>=0x502
+                      and all(x in (0,1) for x in raw)):
+                    standalone,fast,zoom=map(bool,raw)
+                else:
+                    raise ValueError("Invalid viewfinder request.")
+                if not standalone and not providers.profile(self.cfg).vision:
                     raise groq.APIError("Choose a vision model to use the camera.")
                 if self.live is None:
                     self.live=camera.LiveCamera(self.cfg)
-                preview=self.live.frame(cancel)
+                preview=self.live.frame(cancel,fast,zoom) if len(raw)==3 else self.live.frame(cancel)
                 self.live_at=time.monotonic()
-                self.send_preview(frame.request,preview,cancel)
+                self.send_preview(frame.request,preview,cancel,fast=fast)
                 terminal=p.LIVE_END
             elif frame.kind == p.SAVED_PHOTO:
                 self.ensure_history()
@@ -519,6 +530,7 @@ class Session:
             self.prefs()
             self.emit(p.UPDATE_CAPS,payload=b"\x01")
             self.emit(p.FEATURES,payload=b"\xff" if self.reported_slot and self.reported_slot[1]>=0x500 else b"\x7f")
+            if self.reported_slot and self.reported_slot[1]>=0x502:self.emit(p.CAMERA_CAPS,payload=b"\x01")
             self.update_activity_sent = None
             self.next_activity_check = 0
             self.notify_update_activity()
@@ -535,6 +547,7 @@ class Session:
                 self.reported_slot=report[:2]
                 self.emit(p.UPDATE_REPORT_OK)
                 if report[1]>=0x500:self.emit(p.FEATURES,payload=b"\xff")
+                if report[1]>=0x502:self.emit(p.CAMERA_CAPS,payload=b"\x01")
                 self.next_activity_check = 0
                 self.notify_update_activity()
             except ValueError:

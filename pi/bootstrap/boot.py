@@ -98,11 +98,13 @@ def main():
         if staged:
             old=ota.CURRENT.resolve()
             try:
-                ota.mark_pending(old,staged)
-                # A deliberate rollback is held at the previous version until a newer
-                # signed release appears; the same bad/undesired version won't reapply.
+                # Never reduce a pre-existing rollback floor.
                 if ota.version_number(ota.current_version(staged))<ota.version_number(ota.current_version(old)):
-                    ota.atomic_json(ota.FAILED,{"version":ota.current_version(old)})
+                    held=ota.failed_version(ota.FAILED)
+                    floor=max((ota.current_version(old),held or ota.current_version(old)),key=ota.version_number)
+                    ota.atomic_json(ota.FAILED,{"version":floor})
+                    ota.durable_unlink(ota.STATE/"ota-retry.json")
+                ota.mark_pending(old,staged)
                 ota.activate(staged)
                 new=staged
                 LOG.info("Activated signed manual update %s; probation started.",ota.current_version(staged))

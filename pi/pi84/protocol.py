@@ -19,6 +19,7 @@ LOOK_GET, LOOK_SET, LOOK_STATE = 30, 31, 161
 RESTART_IDLE, RESTART_QUERY = 32, 162
 GRAPH, TERMINAL = 33, 34  # 33 reserved: retired graph request
 GRAPH_STATE, TERMINAL_TEXT, SYSTEM_EXTRA, TERMINAL_STATE = 164, 165, 166, 167  # 164 reserved
+CAMERA_CAPS = 168  # negotiated v0.5.2 viewfinder modes
 UPDATE_ACTIVITY = 163  # unsolicited one-byte power-loss warning (v0.4.8+)
 
 

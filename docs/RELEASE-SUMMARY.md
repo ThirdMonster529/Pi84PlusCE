@@ -1,8 +1,7 @@
-# Pi84 v0.5.1 — Streamlined Home and better SSH
+# Pi84 v0.5.2
 
-- Six-app Home: AI Chat, Camera, System, SSH, Settings, Power.
-- Removed duplicate graphing and Brave search; native TI graphing and saved-chat search remain.
-- SSH inline line input works during background polling, with visible normal commands, masked login/common password prompts, corrected empty-line handling and scrollback. Use MODE to mask unusual remote prompts before typing secrets.
-- Existing SSH opt-in, local host pinning, signed updates and A/B rollback unchanged.
+- Camera: smoother newest-frame viewfinder. Speed mode uses 80x60 (75% less pixel data); Detail uses 160x120. 2nd switches quality, UP/DOWN zoom, LEFT/RIGHT fit/fill. ENTER still takes a full-resolution photo.
+- Faster USB packet decoding, compatible with older Pi and calculator versions. Local dashboard shows available SD card space.
+- Owner-only blocked update retry and clearer recovery instructions. Official signatures and rollback protection remain. DO NOT POWER OFF during updates.
 
-See [Platform guide](PLATFORM.md). Do not remove power during an update. Physical calculator and real SSH validation are still required.
+The optional recovery helper requires a local bootstrap upgrade; see OTA.md. Camera frame rates require physical testing. No production signing key is used in build/test jobs.

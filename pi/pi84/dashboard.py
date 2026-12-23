@@ -239,6 +239,10 @@ class Dashboard:
             stats=[("Provider",p.label),("Model",p.model),("CPU temperature",f"{temp/10:.1f} °C" if temp!=-32768 else "N/A"),
                    ("RAM",f"{total-avail}/{total} MB" if total else "N/A"),("CPU",f"{cpu}%" if cpu<=100 else "N/A"),
                    ("Uptime",f"{up//60} min" if up!=0xffffffff else "N/A"),("Requests · last 24h",day[0]),("Tokens · last 24h",day[1]),("Retry cooldown",f"{retry}s" if retry else "None")]
+            disk=system_info.storage()
+            if disk is not None:
+                capacity,free=disk
+                stats.append(("SD / root storage",f"{free:.2f} GiB free / {capacity:.2f} GiB total"))
             req,req_limit,tok,tok_limit,age=self.store.quota(p.usage_key)
             if age is not None:
                 stats.extend([("Provider remaining requests",f"{req if req is not None else 'N/A'} / {req_limit if req_limit is not None else 'N/A'}"),

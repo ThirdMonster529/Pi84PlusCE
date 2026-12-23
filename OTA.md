@@ -242,3 +242,23 @@ release appears. To use the older calculator binary, exit and hold 2nd while
 launching PI84. The calculator deliberately does not automatically install a
 lower-version program. Older Pi runtimes ignore newly introduced provider and
 favorite settings while leaving them on disk.
+
+### v0.5.2: retry an explicitly held release
+
+If you deliberately rolled back or a new runtime failed startup probation, the
+stable bootstrap holds that version and all older releases. A higher signed
+release may still install; the block is not proof that the release was unsigned.
+Keep the release floor intact. After installing the matching v0.5.2 stable
+bootstrap locally, an administrator who has diagnosed the cause can authorize
+one retry of **the exact held version**, provided it is newer than the active
+runtime:
+
+    sudo systemctl stop pi84
+    sudo python3 -E -B /opt/pi84-bootstrap/retry.py 0.5.2
+    sudo systemctl start pi84
+
+Replace 0.5.2 with the version held on your own Pi. Retry is consumed by the
+online startup check after signature verification (even if subsequent download
+or probation fails). It never authorizes a downgrade or different signing key.
+On offline startup it remains armed until a later online startup. Inspect the
+service log and `--update-status`. No calculator command can arm this override.

@@ -129,3 +129,13 @@ def extended(wlan="wlan0"):
         if disk.f_blocks:used=round(100*(disk.f_blocks-disk.f_bfree)/disk.f_blocks)
     except OSError:pass
     return bytes((used,signal))+ip
+
+
+def storage(path="/"):
+    """Total and available filesystem capacity in GiB, no writes or tree walk."""
+    import os
+    try:
+        s=os.statvfs(path)
+        return s.f_blocks*s.f_frsize/2**30, s.f_bavail*s.f_frsize/2**30
+    except OSError:
+        return None

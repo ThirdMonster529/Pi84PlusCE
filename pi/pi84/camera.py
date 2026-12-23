@@ -1,6 +1,10 @@
 """Capture JPEG and produce a 160x120 portable palette-index preview."""
 import io
 import logging
+import os
+import select
+import threading
+import time
 import shutil
 import subprocess
 import tempfile
@@ -8,6 +12,9 @@ from pathlib import Path
 from PIL import Image, ImageOps, ImageChops
 
 WIDTH, HEIGHT = 160, 120
+FAST_WIDTH, FAST_HEIGHT = 80, 60
+MAX_FRAME = 1_000_000
+PREVIEW_FPS = 20  # requested producer rate, not a hardware FPS promise
 MAX_JPEG = 3_200_000
 LOG = logging.getLogger("pi84.camera")
 
@@ -25,11 +32,38 @@ def preview(jpeg):
         img = img.convert("RGB")
         frame = Image.new("RGB", (WIDTH, HEIGHT), (0, 0, 0))
         frame.paste(img, ((WIDTH-img.width)//2, (HEIGHT-img.height)//2))
-    r,g,b=frame.split()
-    r=r.point([16+36*((i*5+127)//255) for i in range(256)])
-    g=g.point([6*((i*5+127)//255) for i in range(256)])
-    b=b.point([(i*5+127)//255 for i in range(256)])
-    return ImageChops.add(ImageChops.add(r,g),b).tobytes()
+    return palette(frame)
+
+
+_LEVELS = [(i*5+127)//255 for i in range(256)]
+_R = [16+36*i for i in _LEVELS]
+_G = [6*i for i in _LEVELS]
+
+
+def palette(rgb):
+    r, g, b = rgb.split()
+    return ImageChops.add(ImageChops.add(r.point(_R), g.point(_G)), b.point(_LEVELS)).tobytes()
+
+
+def live_preview(jpeg, fast=False, zoom=False):
+    """Live-only conversion, using cheaper bilinear filtering at small sizes.
+    Magnification is centered digital crop, never changes the still capture.
+    """
+    size = (FAST_WIDTH, FAST_HEIGHT) if fast else (WIDTH, HEIGHT)
+    with Image.open(io.BytesIO(jpeg)) as source:
+        if not (1 <= source.width <= 640 and 1 <= source.height <= 480):
+            raise CameraError("Unexpected viewfinder dimensions.")
+        img = source.convert("RGB")
+        if zoom:
+            w,h=img.size
+            img=img.crop((w//4,h//4,w-w//4,h-h//4))
+        img.thumbnail(size, Image.Resampling.BILINEAR)
+        frame=Image.new("RGB",size)
+        frame.paste(img,((size[0]-img.width)//2,(size[1]-img.height)//2))
+        # Magnify the crop even when it is smaller than the output canvas.
+        if zoom and img.size != size:
+            frame=ImageOps.pad(img,size,method=Image.Resampling.BILINEAR,color=(0,0,0))
+        return palette(frame)
 
 
 def still_command(config, tool, path):
@@ -108,28 +142,94 @@ def capture(config, cancelled):
         raise CameraError("Cannot read camera capture.") from exc
 
 
-class LiveCamera:
-    """One persistent MJPEG producer, pull frames on demand, never queue video on USB."""
-    def __init__(self, cfg):
-        import os
-        self.process = None
+class MJPEGFrames:
+    """Bounded stream parser. Keep only the last complete JPEG per read."""
+    def __init__(self):
         self.buffer = bytearray()
-        self.cfg = cfg
+
+    def feed(self, data):
+        self.buffer.extend(data)
+        latest = None
+        while True:
+            start = self.buffer.find(b"\xff\xd8")
+            if start < 0:
+                self.buffer[:] = self.buffer[-1:]
+                break
+            del self.buffer[:start]
+            end = self.buffer.find(b"\xff\xd9", 2)
+            newer = self.buffer.find(b"\xff\xd8", 2)
+            if newer >= 0 and (end < 0 or newer < end):
+                del self.buffer[:newer]
+                continue
+            if end < 0:
+                if len(self.buffer)>MAX_FRAME:
+                    self.buffer[:] = self.buffer[-1:]
+                break
+            if end+2 <= MAX_FRAME:
+                latest = bytes(self.buffer[:end+2])
+            del self.buffer[:end+2]
+        return latest
+
+
+class LiveCamera:
+    """Drain the camera stream continuously, decode only requested new frames.
+    One latest JPEG and a bounded partial frame; no queued stale video.
+    """
+    def __init__(self, cfg):
+        self.process = self.reader = None
+        self.stop = threading.Event()
+        self.changed = threading.Condition()
+        self.latest = None
+        self.sequence = self.delivered = 0
+        self.error = None
         tool = shutil.which("rpicam-vid") or shutil.which("libcamera-vid")
         if not tool:
             raise CameraError("Live camera tool missing. Install rpicam-apps.")
         try:
             self.process = subprocess.Popen(
                 [tool, "--nopreview", "--timeout", "0", "--codec", "mjpeg",
-                 "--width", str(WIDTH), "--height", str(HEIGHT), "--framerate", "15",
+                 "--width", str(WIDTH), "--height", str(HEIGHT), "--framerate", str(PREVIEW_FPS),
                  "--camera", str(cfg.get("camera_index")), "--output", "-"],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
             os.set_blocking(self.process.stdout.fileno(), False)
+            self.reader = threading.Thread(target=self._read, args=(self.process,), daemon=True)
+            self.reader.start()
         except OSError as exc:
             self.close()
             raise CameraError("Could not start viewfinder.") from exc
 
+    def _read(self, proc):
+        parser = MJPEGFrames()
+        try:
+            fd = proc.stdout.fileno()
+            while not self.stop.is_set():
+                if not select.select([fd], [], [], .15)[0]:
+                    if proc.poll() is not None:
+                        break
+                    continue
+                try:
+                    data = os.read(fd, 65536)
+                except BlockingIOError:
+                    continue
+                if not data:
+                    break
+                latest = parser.feed(data)
+                if latest is not None:
+                    with self.changed:
+                        self.latest = latest
+                        self.sequence += 1
+                        self.changed.notify_all()
+        except (OSError, ValueError):
+            pass
+        finally:
+            with self.changed:
+                self.error = "Camera stream ended. Check camera and ribbon."
+                self.changed.notify_all()
+
     def close(self):
+        self.stop.set()
+        with self.changed:
+            self.changed.notify_all()
         proc, self.process = self.process, None
         if proc is not None:
             if proc.poll() is None:
@@ -139,51 +239,28 @@ class LiveCamera:
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+            if self.reader is not None:
+                self.reader.join(timeout=.5)
             if proc.stdout:
                 proc.stdout.close()
 
-    def frame(self, cancel):
-        import os
-        import select
-        import time
+    def frame(self, cancel, fast=False, zoom=False):
         deadline = time.monotonic()+4
-        latest = None
-        while time.monotonic()<deadline and not cancel.is_set():
-            if not self.process or self.process.poll() is not None:
-                raise CameraError("Viewfinder failed. Check camera and driver.")
-            fd = self.process.stdout.fileno()
-            if not select.select([fd],[],[],0.1)[0]:
-                if latest is not None:
-                    break
-                continue
-            try:
-                data = os.read(fd,65536)
-            except BlockingIOError:
-                continue
-            if not data:
-                raise CameraError("Camera stream ended.")
-            self.buffer.extend(data)
-            while True:
-                start = self.buffer.find(b"\xff\xd8")
-                if start<0:
-                    self.buffer[:] = self.buffer[-1:]
-                    break
-                del self.buffer[:start]
-                end = self.buffer.find(b"\xff\xd9",2)
-                if end<0:
-                    if len(self.buffer)>1_000_000:
-                        self.buffer.clear()
-                    break
-                latest = bytes(self.buffer[:end+2])
-                del self.buffer[:end+2]
-            # Drain ready frames but don't starve the receiver on a busy pipe.
-            if latest is not None and (not select.select([fd],[],[],0)[0] or time.monotonic()>deadline-3.9):
-                break
-        if cancel.is_set():
-            raise CameraError("Viewfinder cancelled.")
-        if latest is None:
-            raise CameraError("No viewfinder frame received.")
+        with self.changed:
+            while self.sequence == self.delivered:
+                if cancel.is_set() or self.stop.is_set():
+                    raise CameraError("Viewfinder cancelled.")
+                if self.error:
+                    raise CameraError(self.error)
+                remaining = deadline-time.monotonic()
+                if remaining <= 0:
+                    raise CameraError("No viewfinder frame received.")
+                self.changed.wait(min(.05,remaining))
+            if cancel.is_set() or self.stop.is_set():
+                raise CameraError("Viewfinder cancelled.")
+            latest = self.latest
+            self.delivered = self.sequence
         try:
-            return preview(latest)
+            return live_preview(latest,fast,zoom)
         except (OSError, ValueError) as exc:
             raise CameraError("Invalid camera frame.") from exc

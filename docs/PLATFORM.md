@@ -14,3 +14,7 @@ Home opens automatically. Use arrows to highlight an app, ENTER to open, MODE fo
 - **Settings:** all previous options remain. **Power:** confirm an orderly restart/shutdown. DO NOT cut power during an update or until Linux has completely halted. USB disconnection alone does not prove halt.
  
 Existing v0.4.8 installations with the hardened bootstrap can use the same approved signed OTA path. No community plugins, remote plugin loading, or new signing permissions. Owners can still modify and sideload private forks; only the original trusted signing key authorizes official OTA.
+
+## v0.5.2 camera and storage
+
+Speed mode transfers 4,800 palette pixels rather than 19,200 in Detail. The camera stream is drained continuously, retaining only the newest complete frame. Press 2nd to switch, UP/DOWN for 2x/1x digital crop, LEFT/RIGHT for fit/fill, ENTER for full configured still resolution, CLEAR to close. Older Pi versions retain their original viewfinder. The local dashboard also reports root filesystem total and available GiB. No automatic deletion of saved data or rollback runtimes.
