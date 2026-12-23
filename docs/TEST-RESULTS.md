@@ -1,3 +1,10 @@
+# Pi84 v0.5.2 candidate validation — 2026-12-22
+
+- [Unsigned CI build 52](https://github.com/ThirdMonster529/Pi84PlusCE/actions/runs/51235921137): 180 tests, runtime self-test and shell syntax checks passed. Pinned CEdev built both slots, launcher and updater. P84A payload 47,260 bytes, P84B payload 47,268 bytes: 740 and 732 bytes remain under the unchanged 48,000-byte OTA limit. Updater code/data 26,338 bytes and static RAM 6,949 bytes.
+- SHA-256 of downloaded build ZIP matches GitHub's digest: `bdd1cfbfdf2354cfc16bd7739c0a9b7204834c748687458fa3936669be7be6bc`. All eight internal checksums match; signed-manifest format and runtime size/hash checked (unsigned candidate only). Every runtime archive entry matches synchronized source.
+- Tests cover 80x60 / 160x120 palettes, crop behavior, bounded MJPEG buffering and cancel, native host C/Python packet compatibility, explicit one-shot exact held-release retry and rejection of foreign keys/downgrades. Real Pi Zero W throughput, IMX708 camera behavior and calculator drawing still need hardware testing. No production signing key accessed.
+- Final synchronization also adds a negotiated-viewfinder PTY regression test, to be run in subsequent CI.
+
 # Pi84 v0.5.1 candidate validation — 2026-12-21
 
 - [Unsigned CI build](https://github.com/ThirdMonster529/Pi84PlusCE/actions/runs/50973485007) compiled both actual calculator slots, launcher, updater and runtime with pinned CEdev v15.0. All **170 regression tests** (including 14 new terminal/stream/UI/wire tests and the earlier signed OTA tests), runtime self-test and shell syntax checks passed. The release job was skipped.

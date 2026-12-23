@@ -1,6 +1,8 @@
 """Viewfinder speed, bounded buffering and unchanged USB wire compatibility."""
 import ctypes
 import io
+import importlib.util
+import struct
 import random
 import shutil
 import subprocess
@@ -8,6 +10,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from PIL import Image
 from pi84 import camera, protocol, system_info
 
@@ -103,6 +106,42 @@ class Wire(unittest.TestCase):
                     lib.parser_feed(ctypes.byref(parser),chunk,len(chunk),cb)
                 self.assertEqual(result,expected)
                 self.assertEqual(parser.used,0)
+
+
+@unittest.skipUnless(importlib.util.find_spec("serial"),"pyserial required")
+class ViewfinderIntegration(unittest.TestCase):
+    def test_negotiated_speed_detail_zoom_and_legacy(self):
+        from test_ota_v031 import PTY
+        p=protocol
+        size_calls=[]
+        class Live:
+            def __init__(self,cfg):pass
+            def frame(self,cancel,fast=False,zoom=False):
+                size_calls.append((fast,zoom))
+                return bytes([16])*(4800 if fast else 19200)
+            def close(self):pass
+        def frame(link,rid,request,width,height):
+            link.send(p.LIVE_FRAME,rid,request)
+            self.assertEqual(link.receive(p.PREVIEW_BEGIN,rid).payload,bytes([width,height]))
+            got=0
+            while got<width*height:
+                packet=link.receive(p.PREVIEW_DATA,rid).payload
+                self.assertEqual(int.from_bytes(packet[:2],"little"),got)
+                got+=len(packet)-2
+            self.assertEqual(got,width*height)
+            link.receive(p.LIVE_END,rid)
+        with tempfile.TemporaryDirectory() as d, patch("pi84.camera.LiveCamera",Live), PTY(d) as link:
+            link.send(p.LIVE_FRAME,1,b"\x01\x01\x00")
+            self.assertIn(b"Invalid calculator request",link.receive(p.ERROR,1).payload)
+            frame(link,2,b"\x01",160,120)
+            link.send(p.UPDATE_REPORT,0,struct.pack("<BIBBI",0,0x502,0,0,0))
+            link.receive(p.UPDATE_REPORT_OK,0)
+            self.assertEqual(link.receive(p.CAMERA_CAPS,0).payload,b"\x01")
+            frame(link,3,b"\x01\x01\x00",80,60)
+            frame(link,4,b"\x01\x00\x01",160,120)
+            link.send(p.LIVE_FRAME,5,b"\x01\x02\x00")
+            self.assertIn(b"Invalid calculator request",link.receive(p.ERROR,5).payload)
+        self.assertEqual(size_calls,[(False,False),(True,False),(False,True)])
 
 
 if __name__=="__main__":
