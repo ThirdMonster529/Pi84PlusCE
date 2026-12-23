@@ -1,5 +1,5 @@
 /* Generated from the matching calculator payloads. */
 static const slot_record current_slots[2]={
-    {0x000502UL,47260,0x3a401c55UL},
-    {0x000502UL,47268,0xaf76d7e0UL},
+    {0x000503UL,47641,0x82ce5ff9UL},
+    {0x000503UL,47652,0x33c9dbe2UL},
 };

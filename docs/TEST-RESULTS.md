@@ -1,3 +1,10 @@
+# Pi84 v0.5.3 candidate validation — 2026-12-23
+
+- [Unsigned CI build 57](https://github.com/ThirdMonster529/Pi84PlusCE/actions/runs/51361305484): 181 regression tests, runtime self-test and shell checks passed. Slot A payload 47,641 bytes, slot B 47,652; respectively 359 and 348 bytes remain under the existing 48,000-byte OTA limit. Updater code/data 26,338 bytes and static RAM 6,949 bytes.
+- Verified artifact ZIP SHA-256 `b5f906f7d55467aa86e1e162236764455c0df2af9764a6f56f5d4310a9f9f2ad`, all eight internal checksums, manifest/runtime size and digest, generated asset identities and every runtime archive entry against synchronized source.
+- Two additional host C navigation tests passed locally; final CI will also run them. Host rendering of the real menu drawing code checked Home, AI Assistant, Settings and submenus at 320x240. Physical calculator navigation/rendering remains untested.
+- No production signing key accessed, no release published.
+
 # Pi84 v0.5.2 candidate validation — 2026-12-22
 
 - [Unsigned CI build 52](https://github.com/ThirdMonster529/Pi84PlusCE/actions/runs/51235921137): 180 tests, runtime self-test and shell syntax checks passed. Pinned CEdev built both slots, launcher and updater. P84A payload 47,260 bytes, P84B payload 47,268 bytes: 740 and 732 bytes remain under the unchanged 48,000-byte OTA limit. Updater code/data 26,338 bytes and static RAM 6,949 bytes.
