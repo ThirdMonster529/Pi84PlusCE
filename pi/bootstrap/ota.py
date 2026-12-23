@@ -248,7 +248,18 @@ def wifi_available(wait=8):
         time.sleep(0.5)
 
 
-def stage(repo,public,current,releases=RELEASES,failed_file=FAILED,download_fn=download):
+def failed_version(path):
+    path=Path(path)
+    if not path.exists() and not path.is_symlink():
+        return None
+    failed=json.loads(secure_bytes(path,4096))
+    if not isinstance(failed,dict) or set(failed)!={"version"}:
+        raise ValueError("Invalid retained failed-release marker.")
+    version_number(failed["version"])
+    return failed["version"]
+
+
+def stage(repo,public,current,releases=RELEASES,failed_file=FAILED,download_fn=download,*,retry_file=None):
     validate_repo(repo)
     current=Path(current).resolve()
     releases=Path(releases)
@@ -263,16 +274,18 @@ def stage(repo,public,current,releases=RELEASES,failed_file=FAILED,download_fn=d
     verify_signature(raw,signature,public)
     if version_number(version)<=version_number(current_version(current)):
         return None
-    failed_path=Path(failed_file)
-    failed={}
-    if failed_path.exists() or failed_path.is_symlink():
-        failed=json.loads(secure_bytes(failed_path,4096))
-        if not isinstance(failed,dict) or set(failed)!={"version"}:
-            raise ValueError("Invalid retained failed-release marker.")
-        version_number(failed["version"])
-    if failed and version_number(version)<=version_number(failed["version"]):
-        LOG.warning("Skipping previously failed release %s",version)
-        return None
+    failed=failed_version(failed_file)
+    retry=None
+    if retry_file is not None:
+        retry=failed_version(retry_file)
+        if retry is not None:
+            # One attempt, even if download or probation fails. Never erase the floor.
+            durable_unlink(retry_file)
+    if failed and version_number(version)<=version_number(failed):
+        if not (retry==failed==version):
+            LOG.warning("Skipping held release %s (failure or deliberate rollback)",version)
+            return None
+        LOG.info("Local administrator authorized one signed retry of %s",version)
     asset=download_fn(tag_base+ASSET,manifest["size"],deadline)
     if len(asset)!=manifest["size"] or hashlib.sha256(asset).hexdigest()!=manifest["sha256"]:
         raise ValueError("Release archive hash/size mismatch.")
@@ -338,4 +351,4 @@ def check_configured_update(current=CURRENT,releases=RELEASES,state=STATE):
     if not wifi_available():
         LOG.info("OTA skipped: no Wi-Fi at startup.")
         return None
-    return stage(*trust,Path(current).resolve(),releases,Path(state)/"ota-failed.json")
+    return stage(*trust,Path(current).resolve(),releases,Path(state)/"ota-failed.json",retry_file=Path(state)/"ota-retry.json")

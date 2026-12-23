@@ -137,6 +137,30 @@ class Security(unittest.TestCase):
         ota.atomic_json(self.failed,{"version":"0.4.7"})
         self.assertIsNone(self.stage());self.assertNotIn(fmt.ASSET,self.calls);self.unchanged()
 
+    def test_explicit_retry_only_exact_signed_release_once(self):
+        retry=self.root/"ota-retry.json"
+        ota.atomic_json(self.failed,{"version":"0.4.7"})
+        ota.atomic_json(retry,{"version":"0.4.7"})
+        self.assertIsNone(self.stage())  # background path cannot consume it
+        self.assertTrue(retry.exists())
+        self.make_release(key=self.other_private)
+        with self.assertRaises(ValueError):
+            ota.stage("owner/Pi84",self.public,self.current,self.releases,self.failed,self.download,retry_file=retry)
+        self.assertTrue(retry.exists())
+        self.make_release()
+        self.assertEqual(ota.stage("owner/Pi84",self.public,self.current,self.releases,self.failed,self.download,retry_file=retry),self.new)
+        self.assertFalse(retry.exists())
+        self.assertEqual(ota.failed_version(self.failed),"0.4.7")
+        self.assertIsNone(self.stage())
+
+    def test_retry_never_accepts_lower_than_floor(self):
+        retry=self.root/"ota-retry.json"
+        ota.atomic_json(self.failed,{"version":"0.4.8"})
+        ota.atomic_json(retry,{"version":"0.4.7"})
+        self.assertIsNone(ota.stage("owner/Pi84",self.public,self.current,self.releases,self.failed,self.download,retry_file=retry))
+        self.assertNotIn(fmt.ASSET,self.calls)
+        self.assertEqual(ota.failed_version(self.failed),"0.4.8")
+
     def test_corrupt_failed_marker_never_clears_rollback_floor(self):
         self.failed.write_text("not valid JSON")
         with self.assertRaises(ValueError):self.stage()
@@ -242,7 +266,7 @@ class Security(unittest.TestCase):
         # The baseline archive and manual assets are matching v0.4.6 binaries
         # locally; CI rebuilds v0.4.7 before running these same assertions.
         d=self.root/"artifact";shutil.copytree(ROOT/"release",d)
-        self.assertIn(artifact.verify(d),("0.4.6","0.4.7","0.4.8","0.5.0","0.5.1"))
+        self.assertIn(artifact.verify(d),("0.4.6","0.4.7","0.4.8","0.5.0","0.5.1","0.5.2"))
         for name in sorted(artifact.MANUAL):
             f=d/name;raw=f.read_bytes()
             f.write_bytes(raw[:-1]+bytes([raw[-1]^1]))

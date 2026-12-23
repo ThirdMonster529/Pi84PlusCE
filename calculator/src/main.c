@@ -61,7 +61,8 @@ static message_t messages[MSG_COUNT];
 static uint8_t count=0;
 static struct { uint8_t width,height,data[PW*PH]; } preview_image;
 #define preview (preview_image.data)
-static uint16_t preview_received;
+static uint16_t preview_received, preview_expected;
+static bool camera_capable, live_fast=true, live_magnify;
 static bool live_valid, live_exit, live_shutter, saved_photo_view, live_zoom=true;
 static clock_t last_live;
 static bool modern, page_ready, reload_page, page_more, list_more, list_refresh;
@@ -804,23 +805,26 @@ static void draw_usage(void) {
     text_at("ENTER refresh    CLEAR back",60,224,COLOR_MUTED);
 }
 static void draw_live(void) {
+    uint8_t scale=preview_image.width==PW?1:2;
     if(live_valid&&live_zoom) {
-        preview_image.width=PW;preview_image.height=PH;
-        gfx_ScaledSprite_NoClip((gfx_sprite_t*)&preview_image,0,0,2,2);
-        rect(0,0,320,15,COLOR_BAR);text_at("LIVE  LEFT/RIGHT: fit / fill",6,4,COLOR_WHITE);
-        rect(0,222,320,18,COLOR_BAR);text_at(live_shutter?"Capturing...":"ENTER capture   CLEAR close",9,227,COLOR_WHITE);
+        gfx_ScaledSprite_NoClip((gfx_sprite_t*)&preview_image,0,0,scale*2,scale*2);
+        rect(0,0,320,15,COLOR_BAR);
+        text_at(camera_capable?(live_fast?"LIVE Speed | 2nd quality":"LIVE Detail | 2nd quality"):"LIVE LEFT/RIGHT fit/fill",6,4,COLOR_WHITE);
+        if(camera_capable&&live_magnify)text_at("2x",288,4,COLOR_FOCUS);
+        rect(0,222,320,18,COLOR_BAR);text_at(live_shutter?"Capturing...":"ENTER photo  CLEAR close",9,227,COLOR_WHITE);
         return;
     }
     header("Live viewfinder");
     if(live_valid) {
-        preview_image.width=PW;preview_image.height=PH;
-        gfx_Sprite_NoClip((gfx_sprite_t*)&preview_image,80,38);
+        gfx_ScaledSprite_NoClip((gfx_sprite_t*)&preview_image,80,38,scale,scale);
         outline(79,37,PW+2,PH+2,COLOR_MUTED);
     } else text_at("Starting camera...",101,94,COLOR_MUTED);
-    text_at("ENTER: take high resolution photo",50,170,COLOR_WHITE);
-    text_at("LEFT/RIGHT: fit / fill",90,187,COLOR_MUTED);
-    text_at("CLEAR: close camera",100,200,COLOR_MUTED);
-    if(live_shutter)text_at("Capturing...",122,211,COLOR_FOCUS);
+    text_at("ENTER: full photo  L/R: fit/fill",9,166,COLOR_WHITE);
+    if(camera_capable){
+        text_at(live_fast?"2nd: Speed (80x60)":"2nd: Detail (160x120)",10,183,COLOR_FOCUS);
+        text_at(live_magnify?"UP/DOWN: Zoom 2x":"UP/DOWN: Zoom 1x",10,199,COLOR_MUTED);
+    }
+    text_at(live_shutter?"Capturing...":"CLEAR: close",10,222,COLOR_MUTED);
 }
 static void power_warning(int y){
     rect(0,y,320,28,COLOR_BAR);outline(1,y+1,318,26,COLOR_WARN);
@@ -968,7 +972,7 @@ static void draw_terminal(void){
     }
 }
 static void draw(void) {
-    gfx_FillScreen(COLOR_BG);
+    if(screen!=SCREEN_LIVE||!live_valid||!live_zoom)gfx_FillScreen(COLOR_BG);
     switch(screen) {
         case SCREEN_HOME:draw_home();break;
         case SCREEN_TERMINAL:draw_terminal();break;
@@ -1157,7 +1161,7 @@ static void disconnected(void) {
     strcpy(status,"NO USB");strcpy(detail,"Waiting for Pi");
     if(job!=JOB_NONE) job_failure(job==JOB_UPDATE?"USB disconnected before update completed.":"USB disconnected");
     if(moving)cancel_move();
-    platform_capable=move_capable=system_capable=power_capable=system_loaded=tools_capable=custom_vision=false;
+    camera_capable=platform_capable=move_capable=system_capable=power_capable=system_loaded=tools_capable=custom_vision=false;
     if(screen==SCREEN_TERMINAL){wipe_terminal_input();term_reset(&term);screen=SCREEN_HOME;incoming_text[0]=0;}
     system_disk=system_signal=255;strcpy(system_ip,"--");
     update_capable=prompt_capable=report_confirmed=update_signal_pending=false;
@@ -1225,6 +1229,7 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
         }
         return;
     }
+    if(kind==P_CAMERA_CAPS&&id==0&&n==1&&data[0]==1){if(!camera_capable){camera_capable=true;dirty=true;}return;}
     if(kind==P_UPDATE_REPORT_OK&&id==0){report_confirmed=true;return;}
     if(kind==P_PROVIDER_STATE&&n>=1&&(id==0||id==active_id)){
         custom_vision=data[0]!=0;
@@ -1425,18 +1430,23 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
         job=JOB_NONE;active_id=0;dirty=true;
     } else if(kind==P_PREVIEW_BEGIN && (job==JOB_CAPTURE||job==JOB_LIVE)) {
         preview_received=0;
-        preview_started=n==2&&data[0]==PW&&data[1]==PH;
+        preview_started=n==2&&((data[0]==PW&&data[1]==PH)||
+            (job==JOB_LIVE&&camera_capable&&data[0]==PW/2&&data[1]==PH/2));
+        if(preview_started){
+            preview_image.width=data[0];preview_image.height=data[1];
+            preview_expected=(uint16_t)data[0]*data[1];
+        }else live_valid=false;
     } else if(kind==P_PREVIEW_DATA && (job==JOB_CAPTURE||job==JOB_LIVE) && preview_started) {
-        if(n<2) {preview_started=false;return;}
+        if(n<2) {preview_started=live_valid=false;return;}
         uint16_t offset=(uint16_t)(data[0]|((uint16_t)data[1]<<8));
-        if(offset!=preview_received||n-2>sizeof preview-preview_received) {preview_started=false;return;}
+        if(offset!=preview_received||n-2>preview_expected-preview_received) {preview_started=live_valid=false;return;}
         // Only the 216-colour cube is accepted, never UI palette entries.
         for(uint16_t i=2;i<n;i++) preview[preview_received++]=(data[i]>=16&&data[i]<=231)?data[i]:16;
     } else if(kind==P_PREVIEW_END && job==JOB_CAPTURE) {
         if(!preview_started||preview_received!=sizeof preview) {job_failure("Incomplete photo preview");return;}
         job=JOB_NONE;active_id=0;preview_select=1;screen=SCREEN_PREVIEW;dirty=true;
     } else if(kind==P_LIVE_END&&job==JOB_LIVE) {
-        if(!preview_started||preview_received!=sizeof preview){job_failure("Incomplete live frame");return;}
+        if(!preview_started||preview_received!=preview_expected){job_failure("Incomplete live frame");return;}
         job=JOB_NONE;active_id=0;live_valid=true;dirty=true;
     }
 }
@@ -1470,7 +1480,7 @@ static void service_usb(void) {
     if(pi_seen && job!=JOB_UPDATE && elapsed(last_status,9000)) {
         auto_restart=false;pi_seen=ai_ready=false;photo_attached=false;update_checked=false;modern=page_ready=false;
         if(screen==SCREEN_PREVIEW||screen==SCREEN_LIVE) screen=standalone_camera?SCREEN_HOME:SCREEN_CHAT;
-        offered_version=0;strcpy(status,"NO PI");update_capable=prompt_capable=report_confirmed=false;platform_capable=move_capable=system_capable=power_capable=system_loaded=tools_capable=custom_vision=false;
+        offered_version=0;strcpy(status,"NO PI");update_capable=prompt_capable=report_confirmed=false;camera_capable=platform_capable=move_capable=system_capable=power_capable=system_loaded=tools_capable=custom_vision=false;
     if(screen==SCREEN_TERMINAL){wipe_terminal_input();term_reset(&term);screen=SCREEN_HOME;incoming_text[0]=0;}
     system_disk=system_signal=255;strcpy(system_ip,"--");
         if(moving)cancel_move();
@@ -1502,7 +1512,10 @@ static void service_usb(void) {
             uint8_t standalone=1;
             if(live_exit) {if(begin(P_LIVE_STOP,NULL,0,JOB_OTHER)){screen=standalone_camera?SCREEN_HOME:SCREEN_CHAT;live_exit=live_shutter=false;}}
             else if(live_shutter) {if(begin(P_CAPTURE,&standalone,standalone_camera?1:0,JOB_CAPTURE)){screen=SCREEN_LIVE;live_shutter=false;}}
-            else if(elapsed(last_live,66)) {if(begin(P_LIVE_FRAME,&standalone,standalone_camera?1:0,JOB_LIVE))last_live=clock();}
+            else if(elapsed(last_live,camera_capable?50:66)) {
+                uint8_t b[]={standalone_camera,live_fast,live_magnify};
+                if(begin(P_LIVE_FRAME,b,camera_capable?3:(standalone_camera?1:0),JOB_LIVE))last_live=clock();
+            }
         } else if(screen==SCREEN_CHAT&&!photo_attached&&!selecting&&(!page_ready||reload_page)) {
             if(begin(P_CHAT_CURRENT,NULL,0,JOB_PAGE))reload_page=false;
         } else if(screen==SCREEN_LIST&&list_refresh) {
@@ -1972,6 +1985,8 @@ static void press(kb_lkey_t key) {
         }
         else if(key==kb_KeyEnter&&!live_exit&&!live_shutter&&job!=JOB_CAPTURE)live_shutter=true;
         else if(key==kb_KeyLeft||key==kb_KeyRight)live_zoom=!live_zoom;
+        else if(camera_capable&&key==kb_Key2nd)live_fast=!live_fast;
+        else if(camera_capable&&(key==kb_KeyUp||key==kb_KeyDown))live_magnify=key==kb_KeyUp;
     } else if(screen==SCREEN_PREVIEW) {
         if(saved_photo_view){if(key==kb_KeyClear||key==kb_KeyEnter){saved_photo_view=false;screen=gallery_preview?SCREEN_TOOLS:SCREEN_CHAT;gallery_preview=false;}return;}
         if(key==kb_KeyLeft&&preview_select)preview_select--;
@@ -2033,7 +2048,7 @@ int main(void) {
         else if(key&&(key==kb_KeyUp||key==kb_KeyDown||key==kb_KeyLeft||key==kb_KeyRight||(key==kb_KeyDel&&screen!=SCREEN_THEME))
                 &&elapsed(repeat,repeating?80:350)) {press(key);repeat=clock();repeating=true;}
         if(look.animation&&screen==SCREEN_CHAT&&job==JOB_CHAT&&count&&!messages[count-1].len&&elapsed(last_draw,400)){anim_frame=(anim_frame+1)%3;dirty=true;}
-        if(dirty && !(screen==SCREEN_LIVE&&(job==JOB_LIVE||job==JOB_CAPTURE)&&preview_started&&preview_received<sizeof preview)
+        if(dirty && !(screen==SCREEN_LIVE&&(job==JOB_LIVE||job==JOB_CAPTURE)&&preview_started&&preview_received<=preview_expected)
             &&elapsed(last_draw,screen==SCREEN_LIVE?30:45)) draw();
     }
     if(err==USB_SUCCESS) {disconnected();usb_Cleanup();}

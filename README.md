@@ -1,6 +1,12 @@
-# Pi84 v0.5.1 — streamlined apps and SSH (candidate)
+# Pi84 v0.5.2 — faster camera viewfinder (candidate)
 
-Six-app Home: AI Chat, Camera, System, SSH, Settings and Power. The standalone web search and duplicate graphing apps are removed; no search API account is needed. SSH now supports responsive inline line editing, normal visible commands, password-aware masking, and corrected terminal line breaks. See [platform guide](docs/PLATFORM.md). Existing signed OTA, chats, settings and power safeguards remain. Do not disconnect power during updates.
+Camera Speed/Detail modes, newest-frame streaming, 2x digital preview crop, faster USB packet processing, root storage capacity on the local dashboard, and an explicit local recovery retry. Full-resolution photographs, AI chat, SSH, signed updates and A/B rollback are preserved.
+
+- **Already installed?** Use signed OTA after the official release is published. For the optional recovery helper, install the matching stable bootstrap locally using `sudo bash pi/upgrade-bootstrap.sh` from the release source.
+- **New installation:** Flash Raspberry Pi OS Lite, boot and connect to Wi-Fi, obtain the matching official source and release assets, then run `sudo bash pi/install.sh` from the source directory. To also pin official OTA, use `sudo bash pi/install.sh --official-key /path/to/verified-public.pem` with an independently verified official Ed25519 **public** key. See [OTA.md](OTA.md) and the [platform guide](docs/PLATFORM.md). Transfer the matching PI84, P84A, P84B, P84UPD and clibs files to a compatible calculator and launch PI84 using a compatible shell.
+- **Camera:** 2nd switches Speed and Detail; UP zooms to 2x, DOWN returns to 1x; LEFT/RIGHT fit/fill, ENTER shutter, CLEAR close. Actual FPS depends on Pi, camera and USB; stills retain their configured high-resolution capture.
+
+Do not disconnect power during an update.
 
 ## TI-84 Plus CE AI chat
 
