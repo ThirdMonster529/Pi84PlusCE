@@ -1,11 +1,11 @@
-# Pi84 0.5.1 platform guide
+# Pi84 0.5.3 platform guide
 
-Home opens automatically. Use arrows to highlight an app, ENTER to open, MODE for Settings, CLEAR to exit Pi84. No new cloud account is required for Home, Camera or System. Existing chat and preferences remain in place.
+Home opens automatically. AI Assistant has Continue chat, New chat, Saved chats, Chat tools (search, favorites, gallery), AI settings (model, provider, instructions, token limit) and Usage & limits. Settings groups Wi-Fi & Internet, Appearance, Software update, Advanced (SSH, dashboard, rollback), Help and Connection. CLEAR backs out of a category; MODE in a conversation opens quick options; MODE in a draft preserves the draft. Use arrows to highlight an app, ENTER to open, MODE for Settings, CLEAR to exit Pi84. No new cloud account is required for Home, Camera or System. Existing chat and preferences remain in place.
  
-- **AI Chat:** existing conversations, drafts, saved history, AI settings and camera attachments. CLEAR returns Home when not editing or cancelling a job.
+- **AI Assistant:** existing conversations, drafts, saved history, AI settings and camera attachments. CLEAR returns to AI Assistant when not editing or cancelling a job.
 - **Camera:** ENTER captures; LEFT/RIGHT alternate preview scale; CLEAR stops the stream. In the photo preview choose Retake, Accept or Cancel. Accept attaches a photo to an AI draft only if a vision model is selected. Merely opening preview or capturing does not send an image to an AI provider. Camera and USB speed depend on hardware. Preview is 160x120, palette-reduced; not a promised frame rate.
 - **System:** updates approximately every three seconds. Shows configured Wi-Fi interface local IPv4 (0.0.0.0 means unavailable), CPU, used/total RAM, root filesystem usage, CPU temperature, approximate Wi-Fi quality and uptime. ENTER refreshes; CLEAR returns. IPv4 is local, not public WAN IP. 
-- **SSH:** disabled by default. Owner can enable a non-root interactive account on their own Pi:
+- **SSH (Settings > Advanced):** disabled by default. Owner can enable a non-root interactive account on their own Pi:
  
   `cd /opt/pi84-current && sudo python3 -m pi84.platform_apps terminal pi`
  
