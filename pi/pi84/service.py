@@ -516,7 +516,7 @@ class Session:
                     if image:
                         self.image = None
         except ValueError as exc:
-            error = "Invalid calculator request or conversation." if frame.kind!=p.UPDATE_CHECK else "Calculator update unavailable or invalid."
+            error = ("App or tool request rejected. Refresh the screen and check Help & Setup." if frame.kind in (p.TOOL_LIST,p.TOOL_ACTION) else "Invalid calculator request or conversation.") if frame.kind!=p.UPDATE_CHECK else "Calculator update unavailable or invalid."
         except (OSError,sqlite3.Error) as exc:
             if frame.kind == p.UPDATE_CHECK:
                 error="Calculator update unavailable or invalid."

@@ -35,14 +35,15 @@ def dev_install(root,path,input_fn=input):
     return sdk2.Repository(root).install(raw,sig,key=key,allow_permissions=True)
 
 def configure(root,app):
+    from . import app_setup
     if app=="email":
-        value={"host":input("IMAP server hostname: ").strip(),"username":input("Email address: ").strip(),"password":getpass.getpass("Mail app password: ")}
+        provider=input("Provider (icloud/gmail/yahoo/other): ").strip().lower()
+        value={"provider":provider,"username":input("Email address: ").strip(),"password":getpass.getpass("Mail app password: ")}
+        if provider=="other":value.update(host=input("IMAP hostname: ").strip(),smtp=input("SMTP hostname: ").strip(),port=input("SMTP TLS port (465 or 587): ").strip())
     elif app=="home":
-        value={"url":input("Home Assistant trusted HTTPS origin: ").strip(),"token":getpass.getpass("Home Assistant long-lived access token: "),"entities":input("Allowed switch/light IDs, comma separated: ").replace(" ","").split(",")}
+        value={"url":input("Home Assistant trusted HTTPS origin: ").strip(),"token":getpass.getpass("Home Assistant long-lived access token: "),"entities":input("Allowed switch/light IDs, comma separated: ")}
     elif app=="chess":
         value={"token":getpass.getpass("Lichess board:play personal access token: ")}
     else:raise ValueError("Unknown official app")
-    raw=json.dumps(value).encode()
-    if not raw or len(raw)>16000:raise ValueError("Invalid setup")
-    with sdk2.storage_lock(root):sdk2.atomic(Path(root)/("official-"+app+".json"),raw)
+    app_setup.save(root,app,value)
     print("Saved locally. This credential is not accessible to SDK apps.")

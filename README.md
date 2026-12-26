@@ -1,6 +1,6 @@
 # Pi84 — AI assistant and community apps for TI-84 Plus CE
 
-Pi84 0.7.0 is the SDK 2 and App Store release candidate. See [What's new and installation](docs/V070.md), [developer documentation](appstore/README.md), and [official signed releases](https://github.com/ThirdMonster529/Pi84PlusCE/releases). Review and test the candidate before publishing; signed v0.6.2 remains the stable release until owner approval.
+Pi84 0.7.1 is the native apps and navigation release candidate. See [What's new and installation](docs/V071.md), [developer documentation](appstore/README.md), and [official signed releases](https://github.com/ThirdMonster529/Pi84PlusCE/releases). Review and test the candidate before publishing; signed v0.7.0 remains the stable release until owner approval.
 
 **Independent forks and unofficial servers:** Pi84 is open source and you are welcome to customize your own installation. The official maintainer does not control, endorse, or distribute independently modified builds, forks, unofficial app catalogs, or third-party servers. Those operators and users are responsible for their changes, to the extent permitted by applicable law. Check the official repository and verify signed releases. The firmware, community app and local developer trust paths are separate.
 

@@ -28,7 +28,7 @@ def query(op,text):
     if op=="weather":
         geo=get_json("https://geocoding-api.open-meteo.com/v1/search",{"name":text,"count":1,"language":"en","format":"json"}).get("results",[])
         if not geo:return "No matching city. Include a more specific city name."
-        city=geo[0];data=get_json("https://api.open-meteo.com/v1/forecast",{"latitude":float(city["latitude"]),"longitude":float(city["longitude"]),"current":"temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,weather_code","temperature_unit":"fahrenheit","wind_speed_unit":"mph","timezone":"auto","daily":"temperature_2m_max,temperature_2m_min","forecast_days":3})
+        city=geo[0];data=get_json("https://api.open-meteo.com/v1/forecast",{"latitude":float(city["latitude"]),"longitude":float(city["longitude"]),"current":"temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,weather_code","temperature_unit":"fahrenheit","wind_speed_unit":"mph","timezone":"auto","daily":"temperature_2m_max,temperature_2m_min","forecast_days":7})
         c=data["current"];daily=data.get("daily",{})
         rows=[clean(city["name"])+", "+clean(city.get("country","")),f"Now: {c['temperature_2m']} F | feels {c['apparent_temperature']} F",f"Humidity {c['relative_humidity_2m']}% | wind {c['wind_speed_10m']} mph"]
         rows += [f"{d}: {hi} / {lo} F" for d,hi,lo in zip(daily.get("time",[]),daily.get("temperature_2m_max",[]),daily.get("temperature_2m_min",[]))]

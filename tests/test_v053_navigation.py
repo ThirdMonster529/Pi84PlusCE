@@ -32,7 +32,7 @@ class MenuNavigation(unittest.TestCase):
                          "int ssh(void){return MENU_SSH;}\n")
             subprocess.run(["cc","-shared","-fPIC","-Wall","-Wextra","-Werror",str(c),"-o",str(so)],check=True)
             lib=ctypes.CDLL(str(so))
-            for g,n in enumerate((3,2,2,4,1,1,3,4,9,8)):
+            for g,n in enumerate((4,2,2,3,1,1,3,4,9,8)):
                 self.assertEqual(lib.count(g),n)
                 actions=[lib.action(g,i) for i in range(n)]
                 self.assertEqual(len(set(actions)),n)
@@ -43,7 +43,7 @@ class MenuNavigation(unittest.TestCase):
             self.assertEqual(lib.group_back(6,lib.ai_screen()),lib.ai_screen())
             self.assertEqual(lib.direct_back(lib.ai_screen()),lib.ai_screen())
     def test_core_hubs_and_terminal_route(self):
-        self.assertIn('{"AI Assistant","Camera","Device info","Settings","Power","Apps"}',SRC)
+        self.assertIn('{"AI Assistant","Camera","Apps","App Store","Help","Settings","Power","Exit Pi84"}',SRC)
         self.assertIn('{"Continue chat","New chat","Saved chats","Chat tools","AI settings","Usage & limits"}',SRC)
         self.assertIn('case MENU_SSH:',SRC)
         self.assertIn('activate_menu(i==1?MENU_NEW:i==2?MENU_SAVED:MENU_USAGE)',SRC)

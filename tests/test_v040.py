@@ -226,6 +226,25 @@ class DashboardTests(unittest.TestCase):
                 self.assertEqual(cfg.get("instructions"),"Explain briefly")
                 self.assertEqual(cfg.get("context_chars"),2500)
                 self.assertEqual(s.get(addr+"/wifi",timeout=5).status_code,200)
+                # New native app setup goes through real authenticated HTTPS.
+                from pi84 import app_setup
+                fields=dict(action="app_setup",csrf=token,app="email",provider="icloud",
+                            username="test@example.com",password="private-test-app-password")
+                self.assertEqual(s.post(addr+"/action",data={**fields,"csrf":"bad"},timeout=5).status_code,403)
+                self.assertEqual(app_setup.read(cfg.path.parent,"email"),{})
+                response=s.post(addr+"/action",data=fields,headers=headers,timeout=5)
+                self.assertEqual(response.status_code,200)
+                self.assertIn("Setup saved",response.text)
+                self.assertNotIn(fields["password"],response.text)
+                self.assertEqual(app_setup.read(cfg.path.parent,"email")["password"],fields["password"])
+                for route in ("/apps","/storage","/help"):
+                    response=s.get(addr+route,timeout=5)
+                    self.assertEqual(response.status_code,200)
+                    self.assertNotIn(fields["password"],response.text)
+                forget=dict(action="app_forget",csrf=token,app="email")
+                self.assertEqual(s.post(addr+"/action",data=forget,timeout=5).status_code,400)
+                self.assertEqual(s.post(addr+"/action",data={**forget,"confirm":"1"},timeout=5).status_code,200)
+                self.assertEqual(app_setup.read(cfg.path.parent,"email"),{})
                 self.assertEqual(s.post(addr+"/action",data=dict(action="logout",csrf=token),headers=headers,timeout=5).status_code,200)
                 self.assertIn("Sign in",s.get(addr+"/",timeout=5).text)
             finally:dash.stop();s.close()

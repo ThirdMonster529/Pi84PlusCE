@@ -75,7 +75,7 @@ async function show(row,autoDownload=false){
  selected=row;const p=row.package;$("detailTitle").textContent=p.name;$("detailInfo").textContent=p.description+" · By "+p.author+" · Version "+p.version+" · SDK "+p.sdk+" · Permissions: "+(p.permissions?.join(", ")||"none");
  $("review").value="";$("reviews").replaceChildren();$("sendReview").disabled=!live||row.official;$("downloadSig").hidden=!row.signature;$("openSource").hidden=!!row.official;$("download").textContent=row.official?"Get official firmware":"Download package";status("detailStatus","");
  if(!$("details").open)$("details").showModal();
- if(row.official){$("reviews").append(el("p","Preview: included with Pi84 0.7.0 firmware. Install from Verified apps on the calculator after release approval. No separate package or review endpoint.","muted"));return}
+ if(row.official){$("reviews").append(el("p","Preview: included with Pi84 0.7.1 firmware. Install from Verified apps on the calculator after release approval. No separate package or review endpoint.","muted"));return}
  if(live){try{const r=await api(route(row,"apps/"+p.id+"/reviews"));if(selected!==row)return;for(const review of r)$("reviews").append(el("div","★".repeat(review.stars)+" "+review.body,"review-item"));if(!r.length)$("reviews").append(el("p","No reviews yet.","muted"))}catch{$("reviews").append(el("p","Reviews unavailable.","muted"))}}
  else $("reviews").append(el("p","Reviews require a live catalog.","muted"));
  if(autoDownload&&selected===row)$("download").click();
