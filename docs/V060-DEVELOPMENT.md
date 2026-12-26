@@ -40,13 +40,32 @@ signing verification is separate from firmware. See appstore/README.md for
 optional catalog deployment; no hosting or credentials changed.
 
 ## Test status
-Run `PYTHONPATH=pi python -m unittest discover -s tests -p test_v060_candidate.py -v`.
-The host C receiver is compiled with GCC using a mocked TI file API; this tests
-real C transfer state-machine and data boundaries, not CE RAM/flash behaviour.
-The original v0.5.3 binary files are not new builds. Run CEdev v15.0
-`python tools/build_release.py` to regenerate calculator assets and runtime.
-Legacy regression tests assuming A/B OTA will need explicit legacy fixtures
-and new single-protocol integration tests; never waive this release gate.
-Remaining: actual 60KB CE build and hardware tests, full backward compatibility,
-USB/camera benchmarking and optimization, full SDK, website integration,
-signed revocation, account/submission moderation and free quota validation.
+
+[Successful CEdev CI run #63](https://github.com/ThirdMonster529/Pi84PlusCE/actions/runs/51894561216)
+built commit `71428d4cba4a1dfd62ad371d4d3e40544b0b405b` and passed all 196
+Python/C regression tests and the runtime self-test. The new receiver passed
+60,000-byte synthetic native-token transfer, rejected 60,001 bytes and checked
+low-RAM, cancellation, archive/CRC errors, exact rollback, reinstall and USB
+wire acknowledgements. The artifact contains newly compiled P84A.8xp
+(49,177-byte file, 49,101-byte VAT payload, 10,899-byte transfer headroom),
+P84UPD.8xp (16,711-byte file, 26,223 bytes code/data and 6,993 bytes BSS
+in the successful run), launcher, libraries and unsigned runtime.
+The previous source snapshot's release-notes.md inside this artifact describes
+v0.5.3; its unsigned manifest and generated runtime are v0.6.0. The
+current development notes correct that documentation only.
+
+[Unsigned testing artifact](https://github.com/ThirdMonster529/Pi84PlusCE/actions/runs/51894561216/artifacts/17891153187)
+expires January 8, 2027 Eastern time. It is not for production OTA.
+
+Run `PYTHONPATH=pi python -m unittest discover -s tests -p test_v060_candidate.py -v`
+(13 focused host tests) and `node --test appstore/tests/worker.test.mjs`
+(4 passing backend validator/signature/request tests). The host C receiver
+uses a mocked TI file API, not actual CE RAM/flash hardware. Web JavaScript
+syntax and D1 migration seed were checked; a full browser visual test and
+deployment were not performed.
+
+Remaining release blockers: physical calculator migration, update/rollback
+and maximum-size memory/launch tests; USB/camera benchmarking and optimization;
+broader SDK, live website integration/separate catalog repository, signed
+revocation, account/submission moderation and free quota validation. Do not
+sign or merge as a finished release until these are addressed.

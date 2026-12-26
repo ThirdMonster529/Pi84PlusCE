@@ -1,6 +1,6 @@
-# Pi84 v0.5.3 — user experience (candidate)
+# Pi84 v0.6.0 — Platform Update (development candidate)
 
-New Home, AI Assistant and categorized Settings. SSH is under Settings > Advanced. Existing chats, themes, camera and signed OTA remain. See [Platform guide](docs/PLATFORM.md).
+**Development branch only — do not publish or install the old bundled binaries.** The single-program recovery prototype, 60,000-byte OTA receiver, community grid-game SDK, and App Store are implemented. The latest tested unsigned firmware is linked from [v0.6.0 development and migration notes](docs/V060-DEVELOPMENT.md). Hardware validation and live catalog deployment are still required. The following older documentation describes the v0.5.x baseline; where it conflicts, follow the development migration notes.
 
 ## TI-84 Plus CE AI chat
 
