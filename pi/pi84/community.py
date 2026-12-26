@@ -21,6 +21,10 @@ from .durability import replace_synced
 from . import protocol as p
 
 DEFAULT_CATALOG = "https://pi84-community-store.thirdmonster141.workers.dev"
+# Set to the owner's separately generated raw public key before official
+# community releases. An empty value deliberately permits only built-in demos.
+OFFICIAL_COMMUNITY_KEY = ""
+ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 MAX_PACKAGE = 8192
 MAX_APPS = 64
 APP_BUDGET = 1024 * 1024
@@ -81,13 +85,21 @@ def decode(raw):
     return validate(json.loads(raw,object_pairs_hook=unique))
 
 def verify_community(raw,signature,key):
-    """Verify detached signature with a distinct locally pinned public key."""
+    """Verify exact bytes against a public Ed25519 key, never a private/other key."""
     package=decode(raw)
-    if len(signature)!=64 or not key.is_file() or key.is_symlink():
-        raise ValueError("Community signature/key unavailable")
+    if len(signature)!=64:
+        raise ValueError("Community signature unavailable")
+    pem=config_file(key,4096) if isinstance(key,Path) else key
+    if not isinstance(pem,bytes):raise ValueError("Community key unavailable")
+    lines=pem.strip().splitlines()
+    if len(lines)<3 or lines[0]!=b"-----BEGIN PUBLIC KEY-----" or lines[-1]!=b"-----END PUBLIC KEY-----":
+        raise ValueError("Expected an Ed25519 public key")
+    der=base64.b64decode(b"".join(lines[1:-1]),validate=True)
+    if len(der)!=44 or not der.startswith(ED25519_SPKI_PREFIX):
+        raise ValueError("Expected an Ed25519 public key")
     with tempfile.TemporaryDirectory() as tmp:
-        path=Path(tmp);(path/"app").write_bytes(raw);(path/"sig").write_bytes(signature)
-        check=subprocess.run(["openssl","pkeyutl","-verify","-pubin","-inkey",str(key),
+        path=Path(tmp);(path/"app").write_bytes(raw);(path/"sig").write_bytes(signature);(path/"key.der").write_bytes(der)
+        check=subprocess.run(["openssl","pkeyutl","-verify","-pubin","-keyform","DER","-inkey",str(path/"key.der"),
                               "-rawin","-in",str(path/"app"),"-sigfile",str(path/"sig")],
                              timeout=5,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         if check.returncode:raise ValueError("Invalid community signature")
@@ -101,7 +113,7 @@ def config_file(path, maximum):
 
 def endpoint(folder):
     path=Path(folder)/"community-catalog.json"
-    if not path.exists():return DEFAULT_CATALOG if Path(folder)==Path("/var/lib/pi84") else None
+    if not path.exists() and not path.is_symlink():return DEFAULT_CATALOG if Path(folder)==Path("/var/lib/pi84") else None
     cfg=json.loads(config_file(path,2048))
     if not isinstance(cfg,dict) or set(cfg)!={"url"}:raise ValueError("Invalid catalog settings")
     url=cfg["url"]
@@ -111,6 +123,17 @@ def endpoint(folder):
     if u.scheme!="https" or not u.hostname or u.username or u.password or u.query or u.fragment or u.path not in ("","/"):
         raise ValueError("Catalog must be an HTTPS origin")
     return url.rstrip("/")
+
+def verification_key(folder):
+    """Explicit owner override, else the signed firmware's official key only."""
+    path=Path(folder)/"community-public.pem"
+    if path.exists() or path.is_symlink():return config_file(path,4096)
+    if endpoint(folder)!=DEFAULT_CATALOG or not OFFICIAL_COMMUNITY_KEY:
+        raise ValueError("No community public key pinned")
+    raw=base64.b64decode(OFFICIAL_COMMUNITY_KEY,validate=True)
+    if len(raw)!=32:raise ValueError("Invalid official community public key")
+    der=ED25519_SPKI_PREFIX+raw
+    return b"-----BEGIN PUBLIC KEY-----\n"+base64.b64encode(der)+b"\n-----END PUBLIC KEY-----\n"
 
 # Wire phases shared with calculator/src/main.c. Counts describe actual HTTP bytes.
 CATALOG_CONNECT, CATALOG_RECEIVE, CATALOG_VERIFY, LOCAL, PACKAGE_CONNECT, PACKAGE_RECEIVE, PACKAGE_VERIFY, INSTALL_DISK, COMPLETE, REMOVE_DISK, STORAGE_SCAN, CACHED = range(12)
@@ -182,8 +205,7 @@ class Store:
                         if raw and decode(raw)!=item:continue
                         sig=b""
                     else:
-                        key=self.folder_parent/"community-public.pem"
-                        config_file(key,4096)
+                        key=verification_key(self.folder_parent)
                         raw=row["raw"].encode("ascii")
                         sig=base64.b64decode(row["signature"],validate=True)
                         if verify_community(raw,sig,key)!=item:continue
@@ -219,7 +241,7 @@ class Store:
         if hashlib.sha256(raw).hexdigest()!=hashlib.sha256(expected).hexdigest() or raw!=expected or headers.get("X-Pi84-SHA256")!=hashlib.sha256(raw).hexdigest():
             raise ValueError("Downloaded package differs from verified catalog")
         if sig:
-            key=self.folder_parent/"community-public.pem";config_file(key,4096)
+            key=verification_key(self.folder_parent)
             if base64.b64decode(headers.get("X-Pi84-Signature",""),validate=True)!=sig or verify_community(raw,sig,key)!=item:
                 raise ValueError("Package signature invalid")
         elif builtin!=item or decode(raw)!=builtin:

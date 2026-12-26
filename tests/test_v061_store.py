@@ -54,6 +54,26 @@ class StoreTests(unittest.TestCase):
             with patch.object(c,"fetch_bytes",side_effect=OSError("offline")):
                 with self.assertRaises(OSError):store.download(item)
             self.assertFalse(store.installed())
+    def test_official_key_only_for_official_origin_and_strict_type(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);priv=root/"priv.pem";pub=root/"pub.pem"
+            subprocess.run(["openssl","genpkey","-algorithm","ED25519","-out",str(priv)],check=True)
+            subprocess.run(["openssl","pkey","-in",str(priv),"-pubout","-out",str(pub)],check=True)
+            der=subprocess.check_output(["openssl","pkey","-pubin","-in",str(pub),"-outform","DER"])
+            public=base64.b64encode(der[-32:]).decode()
+            raw=c.encode(c.CATALOG[0]);(root/"app").write_bytes(raw)
+            subprocess.run(["openssl","pkeyutl","-sign","-inkey",str(priv),"-rawin","-in",str(root/"app"),"-out",str(root/"sig")],check=True)
+            sig=(root/"sig").read_bytes()
+            config=root/"community-catalog.json"
+            config.write_text(json.dumps({"url":c.DEFAULT_CATALOG}))
+            with patch.object(c,"OFFICIAL_COMMUNITY_KEY",public):
+                self.assertEqual(c.verify_community(raw,sig,c.verification_key(root)),c.CATALOG[0])
+                config.write_text('{"url":"https://example.invalid"}')
+                with self.assertRaises(ValueError):c.verification_key(root)
+            with self.assertRaises(ValueError):c.verify_community(raw,sig,priv.read_bytes())
+            bad=c.ED25519_SPKI_PREFIX[:-3]+b"\x6e"+c.ED25519_SPKI_PREFIX[-2:]+der[-32:]
+            bad_pem=b"-----BEGIN PUBLIC KEY-----\n"+base64.b64encode(bad)+b"\n-----END PUBLIC KEY-----\n"
+            with self.assertRaises(ValueError):c.verify_community(raw,sig,bad_pem)
     def test_local_install_emits_real_stages_minimum_time_and_never_counts_download(self):
         class Session:
             reported_slot=(0,0x601)
