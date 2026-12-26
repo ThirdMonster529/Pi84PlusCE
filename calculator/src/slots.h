@@ -3,7 +3,8 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
-#define MAX_PROGRAM 48000
+#define MAX_PROGRAM 60000
+#define LEGACY_MAX_PROGRAM 48000
 #define SLOT_RECORD_SIZE 14
 #define RECEIPT_SIZE 10
 /* Receipt codes: no receipt, committing, committed, then precise failure. */

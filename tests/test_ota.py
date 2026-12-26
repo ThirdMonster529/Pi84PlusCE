@@ -165,19 +165,10 @@ class ReleaseTests(unittest.TestCase):
                 os.write(master,p.encode(p.HELLO,0,b"PI84/1"))
                 receive_until(p.STATUS)
                 os.write(master,p.encode(p.UPDATE_CHECK,5,struct.pack("<BI",1,256)))
-                receive_until(p.UPDATE_END)
-                header=next(f.payload for f in frames if f.kind==p.UPDATE_BEGIN)
-                slot,version,size,crc=struct.unpack("<BIHI",header)
-                self.assertEqual((slot,version),(0,RELEASE_VERSION))
-                raw=bytearray()
-                for f in frames:
-                    if f.kind==p.UPDATE_DATA:
-                        self.assertEqual(int.from_bytes(f.payload[:2],"little"),len(raw))
-                        raw.extend(f.payload[2:])
-                self.assertEqual(len(raw),size)
-                self.assertEqual(zlib.crc32(raw)&0xffffffff,crc)
-                self.assertEqual(raw,ti_payload((ROOT/"release/P84A.8xp").read_bytes(),0))
-                self.assertFalse(any(f.kind==p.ERROR for f in frames))
+                receive_until(p.UPDATE_NONE)
+                reply=next(f.payload for f in frames if f.kind==p.UPDATE_NONE)
+                self.assertIn(b"Install new P84UPD",reply)
+                self.assertFalse(any(f.kind in (p.UPDATE_BEGIN,p.UPDATE_DATA,p.UPDATE_READY) for f in frames))
             finally:
                 stop.set();thread.join(3);port.close();os.close(master);os.close(slave)
 

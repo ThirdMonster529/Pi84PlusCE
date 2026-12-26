@@ -1,3 +1,10 @@
+## 0.6.0 — development candidate (not published)
+
+- Single-program calculator installation with independent PI84 launcher and P84UPD recovery, exact-version restore/reinstall from retained Pi firmware, and 60,000-byte bounded OTA.
+- Restricted declarative grid-game SDK, App Store, My Apps, storage, updates and two original sample games.
+- Local web storefront and separately configured shared-catalog Worker/D1 prototype.
+- Native build and 196 regression tests passed; actual calculator RAM/flash tests, production hosting, and broader SDK work remain.
+
 ## 0.5.3 — 2026-12-23
 
 - Beginner-friendly Home, AI Assistant and categorized Settings; SSH moved into Advanced. Context-sensitive chat/draft options.

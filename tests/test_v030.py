@@ -181,30 +181,20 @@ class NativeTests(unittest.TestCase):
         native.sync(link,ROOT/"pi",lambda *_:None)
         self.assertEqual(link.data[("Unrelated",6)],b"original")
         self.assertEqual(link.data[("GRAPHX",21)],b"existing shared library")
-        self.assertEqual(link.writes[-1],"PI84")
-        self.assertIn("P84A",link.writes)
-        self.assertEqual(native.valid_marker(link.data[("P84MA",21)][2:],link.data[("P84A",6)][2:]),version_number(__version__))
+        self.assertNotIn("P84UPD",link.writes)
+        self.assertNotIn("P84A",link.writes)
+        link.writes.clear()
+        # Explicit migration may install updater/launcher, never overwrite A/B.
+        native.sync(link,ROOT/"pi",lambda *_:None,migration=True)
+        self.assertEqual(link.writes,["P84UPD","PI84"])
         link.writes.clear()
         native.sync(link,ROOT/"pi",lambda *_:None)
         self.assertEqual(link.writes,[])
-        # Corrupt active marker -> preserve A fallback and populate B.
-        link.data[("P84MA",21)]=b"broken"
+        link.data[("P84UPD",6)]=b"old updater"
         native.sync(link,ROOT/"pi",lambda *_:None)
-        self.assertEqual(link.writes,["P84B","P84MB"])
-        self.assertEqual(native.valid_marker(link.data[("P84MB",21)][2:],link.data[("P84B",6)][2:]),version_number(__version__))
-        # A write failure before the marker keeps the previous valid slot.
-        link.data[("P84MB",21)]=b"broken"
-        link.writes.clear()
-        original_send=link.send
-        def interrupted(blob):
-            if list(native.entries(blob))[0][0]=="P84B":
-                raise RuntimeError("disconnected")
-            original_send(blob)
-        link.send=interrupted
-        with self.assertRaisesRegex(RuntimeError,"disconnected"):
-            native.sync(link,ROOT/"pi",lambda *_:None)
-        self.assertNotIn("P84MB",link.writes)
-        self.assertNotIn("PI84",link.writes)
+        self.assertEqual(link.writes,[])
+        native.sync(link,ROOT/"pi",lambda *_:None,migration=True)
+        self.assertEqual(link.writes,["P84UPD"])
 
 
 class ModernPTYTests(unittest.TestCase):

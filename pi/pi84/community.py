@@ -1,0 +1,295 @@
+"""Pi84 SDK 1: declarative grid games; never execute downloaded Python/ELF.
+The built-in catalog is authenticated as part of the official firmware.
+Community inputs use the separately pinned Ed25519 catalog key (see docs).
+"""
+import json
+import os
+import re
+import shutil
+import struct
+import base64
+import secrets
+import stat
+import time
+from urllib.parse import urlsplit
+import tempfile
+import subprocess
+from collections import deque
+from pathlib import Path
+from .durability import replace_synced
+from . import protocol as p
+
+MAX_PACKAGE = 8192
+MAX_APPS = 64
+APP_BUDGET = 1024 * 1024
+ID = re.compile(r"[a-z][a-z0-9-]{1,31}")
+CATALOG = (
+    {"id":"star-courier","name":"Star Courier","version":1,"description":"Collect all stars and reach the launch pad.","author":"Pi84","sdk":1,
+     "icon":["00055000","00555500","05566550","55666655","05566550","00555500","00055000","00000000"],
+     "board":["##########","#S..*....#","#.###.##.#","#...#....#","###.#.##.#","#*..#..*.#","#.....#G.#","##########"]},
+    {"id":"crystal-maze","name":"Crystal Maze","version":1,"description":"Find your way through the crystal tunnels.","author":"Pi84","sdk":1,
+     "icon":["00111100","01222210","12333321","12344321","12344321","01233210","00122100","00011000"],
+     "board":["##########","#S...#...#","####.#.#.#","#....#.#.#","#.####.#.#","#......#.#","#.######G#","##########"]},
+)
+# Dark/tile/wall/player/goal/star palette indices are interpreted by renderer.
+def validate(package):
+    if type(package) is not dict or set(package)!={"id","name","version","description","author","sdk","icon","board"}:
+        raise ValueError("Unsupported app manifest")
+    if not isinstance(package["id"],str) or not ID.fullmatch(package["id"]):
+        raise ValueError("Invalid app ID")
+    if type(package["version"]) is not int or not 1<=package["version"]<=65535 or type(package["sdk"]) is not int or package["sdk"]!=1:
+        raise ValueError("Unsupported app version or SDK")
+    for key,limit in (("name",40),("description",78),("author",32)):
+        v=package[key]
+        if not isinstance(v,str) or not 1<=len(v)<=limit or any(not 32<=ord(c)<=126 for c in v):
+            raise ValueError("Invalid app text")
+    icon,board=package["icon"],package["board"]
+    if type(icon) is not list or len(icon)!=8 or any(type(row) is not str or not re.fullmatch("[0-7]{8}",row) for row in icon):
+        raise ValueError("Invalid pixel icon")
+    if type(board) is not list or len(board)!=8 or any(type(row) is not str or not re.fullmatch("[#.SG*]{10}",row) for row in board):
+        raise ValueError("Invalid 10x8 board")
+    cells="".join(board)
+    if cells.count("S")!=1 or cells.count("G")!=1 or cells.count("*")>12:
+        raise ValueError("Invalid objectives")
+    # Ensure every objective is reachable; no arbitrary scripts, loops, files,
+    # network, or external processes can be expressed by SDK 1 packages.
+    seen={cells.index("S")}; todo=deque(seen)
+    while todo:
+        i=todo.popleft();x,y=i%10,i//10
+        for a,b in ((x+1,y),(x-1,y),(x,y+1),(x,y-1)):
+            j=b*10+a
+            if 0<=a<10 and 0<=b<8 and j not in seen and cells[j]!="#":
+                seen.add(j);todo.append(j)
+    if any(i not in seen for i,c in enumerate(cells) if c in "G*"):
+        raise ValueError("Unreachable game objective")
+    return package
+
+def encode(package):
+    return json.dumps(validate(package),sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
+
+def decode(raw):
+    if not 0<len(raw)<=MAX_PACKAGE:
+        raise ValueError("App package size")
+    def unique(items):
+        result={}
+        for key,value in items:
+            if key in result:raise ValueError("Duplicate manifest key")
+            result[key]=value
+        return result
+    return validate(json.loads(raw,object_pairs_hook=unique))
+
+def verify_community(raw,signature,key):
+    """Verify detached signature with a distinct locally pinned public key."""
+    package=decode(raw)
+    if len(signature)!=64 or not key.is_file() or key.is_symlink():
+        raise ValueError("Community signature/key unavailable")
+    with tempfile.TemporaryDirectory() as tmp:
+        path=Path(tmp);(path/"app").write_bytes(raw);(path/"sig").write_bytes(signature)
+        check=subprocess.run(["openssl","pkeyutl","-verify","-pubin","-inkey",str(key),
+                              "-rawin","-in",str(path/"app"),"-sigfile",str(path/"sig")],
+                             timeout=5,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        if check.returncode:raise ValueError("Invalid community signature")
+    return package
+
+def config_file(path, maximum):
+    st=path.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.geteuid() or st.st_mode&0o022 or st.st_nlink!=1 or st.st_size>maximum:
+        raise ValueError("Unsafe community configuration")
+    return path.read_bytes()
+
+def endpoint(folder):
+    path=Path(folder)/"community-catalog.json"
+    if not path.exists():return None
+    cfg=json.loads(config_file(path,2048))
+    if not isinstance(cfg,dict) or set(cfg)!={"url"}:raise ValueError("Invalid catalog settings")
+    url=cfg["url"]
+    if not isinstance(url,str) or len(url)>256:raise ValueError("Invalid catalog URL")
+    u=urlsplit(url)
+    if u.scheme!="https" or not u.hostname or u.username or u.password or u.query or u.fragment or u.path not in ("","/"):
+        raise ValueError("Catalog must be an HTTPS origin")
+    return url.rstrip("/")
+
+def remote_catalog(folder):
+    origin=endpoint(folder)
+    if not origin:return []
+    import requests
+    with requests.get(origin+"/api/catalog",timeout=(3,4),stream=True,allow_redirects=False) as response:
+        if response.status_code!=200:raise ValueError("Catalog unavailable")
+        raw=bytearray()
+        for chunk in response.iter_content(8192):
+            raw.extend(chunk)
+            if len(raw)>512*1024:raise ValueError("Catalog too large")
+    rows=json.loads(raw)
+    if type(rows) is not list or len(rows)>MAX_APPS:raise ValueError("Invalid catalog rows")
+    return rows
+
+class Store:
+    def __init__(self, folder):
+        self.folder=Path(folder)/"community-apps"
+        self.folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+        if self.folder.is_symlink():raise ValueError("Invalid app directory")
+        self.catalog={item["id"]:validate(item) for item in CATALOG}
+        self.stats={}
+        self.refreshed=0
+        self.folder_parent=Path(folder)
+
+    def refresh(self):
+        # Local previews remain available when disconnected. Never downgrade
+        # trust to unsigned remote data. No remotely supplied URL is followed.
+        if self.refreshed and time.monotonic()-self.refreshed<60:return
+        self.refreshed=time.monotonic()
+        builtin={item["id"]:item for item in CATALOG}
+        try:
+            rows=remote_catalog(self.folder_parent)
+            checked=dict(builtin); stats={}
+            for row in rows:
+                if not isinstance(row,dict):continue
+                try:
+                    item=validate(row["package"])
+                    identifier=item["id"]
+                    if identifier in builtin:
+                        if item!=builtin[identifier]:continue
+                    else:
+                        key=self.folder_parent/"community-public.pem"
+                        config_file(key,4096)
+                        raw=row["raw"].encode("ascii")
+                        sig=base64.b64decode(row["signature"],validate=True)
+                        if verify_community(raw,sig,key)!=item:continue
+                    checked[identifier]=item
+                    downloads=row.get("downloads",0);ratings=row.get("ratings",0);rating=row.get("rating",0)
+                    stats[identifier]=(max(0,min(2**31-1,int(downloads))),max(0,min(2**31-1,int(ratings))),max(0,min(5,float(rating or 0))),max(0,int(row.get("published_at",0))))
+                except (KeyError,ValueError,TypeError,OSError,subprocess.SubprocessError):continue
+            self.catalog=checked;self.stats=stats
+        except Exception:
+            # Local state is usable even if a configured online service fails.
+            return
+
+    def record_download(self,item):
+        try:
+            origin=endpoint(self.folder_parent)
+            if not origin:return
+            path=self.folder/"device-token"
+            if not path.exists():
+                fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+                with os.fdopen(fd,"w") as f:f.write(secrets.token_hex(24));f.flush();os.fsync(f.fileno())
+            token=config_file(path,128).decode("ascii")
+            import requests
+            with requests.post(origin+"/api/apps/"+item["id"]+"/download",
+                               json={"device":token},timeout=(2,3),allow_redirects=False) as response:
+                pass
+        except Exception:return
+
+    def installed(self):
+        # Use only known package names, never walk arbitrary app paths.
+        found={}
+        for path in self.folder.glob("*.json"):
+            try:
+                if path.is_symlink() or path.stat().st_size>MAX_PACKAGE:continue
+                item=decode(path.read_bytes())
+                if path.name==item["id"]+".json":found[item["id"]]=item
+            except (ValueError,OSError):continue
+        return found
+
+    def install(self, item):
+        raw=encode(item)
+        before=self.installed()
+        used=sum(len(encode(v)) for v in before.values())-len(encode(before[item["id"]])) if item["id"] in before else sum(len(encode(v)) for v in before.values())
+        if (item["id"] not in before and len(before)>=MAX_APPS) or used+len(raw)>APP_BUDGET or shutil.disk_usage(self.folder).free<16*1024*1024+len(raw):
+            raise ValueError("Not enough app storage")
+        if item["id"] in before and before[item["id"]]["version"]>item["version"]:
+            raise ValueError("App downgrade not allowed")
+        fd,name=tempfile.mkstemp(prefix=".install-",dir=self.folder)
+        try:
+            with os.fdopen(fd,"wb") as out:
+                out.write(raw);out.flush();os.fsync(out.fileno())
+            replace_synced(name,self.folder/(item["id"]+".json"))
+        finally:Path(name).unlink(missing_ok=True)
+
+    def uninstall(self, item):
+        (self.folder/(item["id"]+".json")).unlink(missing_ok=True)
+        from .durability import sync_dir
+        sync_dir(self.folder)
+
+class Game:
+    def __init__(self, package):
+        self.package=validate(package)
+        self.tiles=list("".join(package["board"]))
+        self.position=self.tiles.index("S")
+        self.tiles[self.position]="."
+        self.moves=0;self.won=False
+
+    def step(self, direction):
+        if direction not in range(4):raise ValueError("Invalid move")
+        if self.won:return
+        dx,dy=((0,-1),(0,1),(-1,0),(1,0))[direction]
+        x,y=self.position%10+dx,self.position//10+dy
+        if not(0<=x<10 and 0<=y<8):return
+        i=y*10+x
+        if self.tiles[i]=="#":return
+        self.position=i;self.moves=min(self.moves+1,65535)
+        if self.tiles[i]=="*":self.tiles[i]="."
+        self.won=self.tiles[i]=="G" and "*" not in self.tiles
+
+    def frame(self):
+        tiles=[{".":0,"#":1,"G":4,"*":5}[c] for c in self.tiles]
+        tiles[self.position]=3
+        return bytes([1,10,8,*tiles])
+    def status(self):
+        return f"{self.package['name']}\n"+("You won!" if self.won else f"Moves: {self.moves}   Stars left: {self.tiles.count('*')}")
+
+def store_for(session):
+    if not getattr(session,"community",None):
+        session.community=Store(session.cfg.path.parent)
+    return session.community
+
+STORE, MY_APPS, STORAGE, POPULAR, RATED, NEWEST = 9,10,11,14,15,16
+DETAIL, INSTALL, RUN, REMOVE, MOVE = 9,10,11,12,13
+
+def panel(session,frame,cancel,kind,page):
+    store=store_for(session); installed=store.installed()
+    is_store=kind in (STORE,POPULAR,RATED,NEWEST)
+    if is_store:store.refresh()
+    rows=list(store.catalog.values()) if is_store else list(installed.values())
+    sort={POPULAR:0,RATED:2,NEWEST:3}
+    if kind in sort:rows.sort(key=lambda x:(-store.stats.get(x["id"],(0,0,0,0))[sort[kind]],x["name"]))
+    else:rows.sort(key=(lambda x:-len(encode(x))) if kind==STORAGE else lambda x:x["name"])
+    session.app_rows={i+1:item for i,item in enumerate(rows)}
+    start=page*6
+    session.emit(p.TOOL_BEGIN,frame.request,struct.pack("<BHB",kind,page,int(start+6<len(rows))),cancel)
+    for i,item in enumerate(rows[start:start+6],start+1):
+        stats=store.stats.get(item["id"],(0,0,0,0))
+        old=installed.get(item["id"])
+        state=2 if old and old["version"]<item["version"] else int(old is not None)
+        status=f"{len(encode(item))} B" if kind==STORAGE else f"{stats[0]} DL" if kind==POPULAR else f"{stats[2]:.1f} stars ({stats[1]})" if kind==RATED else ("Update available" if state==2 else "Installed" if state else "Free")
+        session.emit(p.TOOL_ROW,frame.request,struct.pack("<II",i,state)+
+                     (item["name"]+"\n"+status+" | "+item["description"]).encode("ascii")[:118],cancel)
+
+def action(session,frame,cancel,kind,data):
+    store=store_for(session)
+    req=frame.request
+    if kind==MOVE:
+        if len(data)!=1 or not getattr(session,"app_game",None):raise ValueError("No game running")
+        session.app_game.step(data[0]);game=session.app_game
+    else:
+        if len(data)!=4:raise ValueError("Invalid app selection")
+        item=getattr(session,"app_rows",{}).get(struct.unpack("<I",data)[0])
+        if item is None:raise ValueError("Refresh apps")
+        if kind==INSTALL:
+            # Only catalog packages, not arbitrary client content.
+            if item["id"] not in store.catalog:raise ValueError("App not in catalog")
+            store.install(store.catalog[item["id"]])
+            store.record_download(item)
+        elif kind==REMOVE:
+            store.uninstall(item)
+        elif kind==RUN:
+            installed=store.installed()
+            if item["id"] not in installed:raise ValueError("Install the app first")
+            session.app_game=Game(installed[item["id"]]);game=session.app_game
+        elif kind!=DETAIL:raise ValueError("Invalid app operation")
+        if kind!=RUN:
+            installed=item["id"] in store.installed()
+            session.emit(p.APP_VIEW,req,bytes([0,8,8,*[int(c) for c in "".join(item["icon"])]]),cancel)
+            session.emit(p.TOOL_TEXT,req,(item["name"]+"\n"+item["description"]+"\nBy "+item["author"]+f" | v{item['version']} | {len(encode(item))} B\nPermissions: none\n"+("Installed" if installed else "Not installed")).encode("ascii"),cancel)
+            return
+    session.emit(p.APP_VIEW,req,game.frame(),cancel)
+    session.emit(p.TOOL_TEXT,req,game.status().encode("ascii"),cancel)

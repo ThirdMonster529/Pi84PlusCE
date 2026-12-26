@@ -80,15 +80,18 @@ static uint8_t anim_frame;
 static uint8_t display_row, power_choice, power_confirm;
 static bool system_capable, power_capable, system_loaded, tools_capable, custom_vision;
 static char provider_label[96]="Custom";
-enum {TK_WIFI,TK_SAVED_WIFI,TK_FAVORITES,TK_SEARCH,TK_GALLERY,TK_DASHBOARD,TK_PROVIDERS,TK_INSTRUCTIONS,TK_ROLLBACK};
-enum {TA_CONNECT=1,TA_FAV_GET,TA_FAV_SAVE,TA_FAV_DELETE,TA_PHOTO,TA_PROVIDER,TA_INSTRUCTIONS,TA_DASHBOARD_CLOSE};
+enum {TK_WIFI,TK_SAVED_WIFI,TK_FAVORITES,TK_SEARCH,TK_GALLERY,TK_DASHBOARD,TK_PROVIDERS,TK_INSTRUCTIONS,TK_ROLLBACK,TK_STORE,TK_MY_APPS,TK_STORAGE,TK_APP_DETAIL,TK_GAME,TK_POPULAR,TK_RATED,TK_NEWEST};
+enum {TA_CONNECT=1,TA_FAV_GET,TA_FAV_SAVE,TA_FAV_DELETE,TA_PHOTO,TA_PROVIDER,TA_INSTRUCTIONS,TA_DASHBOARD_CLOSE,TA_APP_DETAIL,TA_APP_INSTALL,TA_APP_RUN,TA_APP_REMOVE,TA_APP_MOVE};
 enum {TE_NONE,TE_SEARCH,TE_FAVORITE,TE_INSTRUCTIONS,TE_THEME_NAME,TE_TERMINAL};
 static uint8_t tool_kind,tool_selection,tool_count,tool_edit,tool_pending,tool_confirm;
 static bool tool_more, gallery_preview,rollback_request;
 static uint16_t tool_page;
 static char tool_text[481],tool_query[101];
 static struct {uint32_t id,aux; char title[41],desc[79];} tool_rows[6];
-static const char *const tool_names[]={"Nearby Wi-Fi","Saved Wi-Fi","Favorite prompts","Search conversations","Photo gallery","Local dashboard","AI providers","Custom instructions","Rollback update"};
+static uint8_t app_view[80],app_origin,app_installed;
+static bool app_valid;
+static uint32_t app_id;
+static const char *const tool_names[]={"Nearby Wi-Fi","Saved Wi-Fi","Favorite prompts","Search conversations","Photo gallery","Local dashboard","AI providers","Custom instructions","Rollback update","App Store","My Apps","App Storage","App details","Game","Most downloaded","Top rated","Newest"};
 
 static uint32_t system_version, system_uptime;
 static int16_t system_temp;
@@ -903,12 +906,30 @@ static void draw_info(void) {
 }
 static void draw_tools(void){
     header(tool_names[tool_kind]);
-    if(tool_kind==TK_DASHBOARD){
+    if(tool_kind==TK_APP_DETAIL||tool_kind==TK_GAME){
+        if(app_valid){
+            static const uint8_t colors[]={COLOR_BG,COLOR_BAR,COLOR_AI,COLOR_FOCUS,COLOR_HIGHLIGHT,COLOR_WARN,COLOR_WHITE,COLOR_INPUT};
+            uint8_t w=tool_kind==TK_GAME?10:8,h=8,scale=tool_kind==TK_GAME?18:9;
+            int x=tool_kind==TK_GAME?70:15,y=35;
+            for(uint8_t iy=0;iy<h;iy++)for(uint8_t ix=0;ix<w;ix++){
+                uint8_t c=app_view[iy*w+ix];
+                rect(x+ix*scale,y+iy*scale,scale-1,scale-1,colors[c]);
+            }
+        }
+        if(tool_kind==TK_GAME){
+            wrap_at(tool_text,10,183,300,COLOR_WHITE,3);
+            text_at("Arrows: move | CLEAR: back",10,224,COLOR_MUTED);
+        }else{
+            wrap_at(tool_text,98,35,210,COLOR_WHITE,10);
+            text_at(app_installed==2?"ENTER: update | DEL: uninstall":app_installed?"ENTER: play | DEL: uninstall":"ENTER: install (no permissions)",12,211,COLOR_MUTED);
+            text_at("CLEAR: back",12,224,COLOR_MUTED);
+        }
+    }else if(tool_kind==TK_DASHBOARD){
         wrap_at(tool_text[0]?tool_text:"Starting local HTTPS dashboard...",10,31,300,COLOR_WHITE,12);
         text_at("Same Wi-Fi. Certificate is self-signed.",10,193,COLOR_WARN);
         text_at("2nd: close dashboard  CLEAR: back",10,224,COLOR_MUTED);
     }else if(tool_kind==TK_ROLLBACK){
-        wrap_at("Restore retained previous Pi software. This requires updated bootstrap. Then exit and hold 2nd while launching PI84 for the older calculator slot. Saved chats stay on the Pi.",14,40,292,COLOR_WHITE,9);
+        wrap_at("Restore retained previous Pi software. This requires updated bootstrap. Then use ALPHA in P84UPD to restore matching calculator firmware. Saved chats stay on the Pi.",14,40,292,COLOR_WHITE,9);
         text_at("ENTER: continue   CLEAR: cancel",14,224,COLOR_MUTED);
     }else{
         for(uint8_t i=0;i<tool_count;i++){
@@ -923,6 +944,7 @@ static void draw_tools(void){
             tool_kind==TK_FAVORITES?"ENTER use | 2nd add | DEL delete":
             tool_kind==TK_SEARCH?"ENTER open | ALPHA search again":
             tool_kind==TK_GALLERY?"ENTER view photo | LEFT/RIGHT":
+            tool_kind>=TK_STORE?"ENTER details | 2nd apps | ALPHA sort/storage":
             "ENTER select | Configure in dashboard";
         text_at(hint,10,211,COLOR_MUTED);
         char page[30];snprintf(page,sizeof page,"Page %u%s",(unsigned)tool_page+1,tool_more?" >":"");
@@ -931,14 +953,14 @@ static void draw_tools(void){
     if(notice[0]){rect(6,184,308,23,COLOR_BAR);wrap_at(notice,10,188,300,COLOR_WARN,2);}
     if(tool_confirm){
         rect(8,155,304,60,COLOR_BAR);outline(8,155,304,60,COLOR_WARN);
-        wrap_at(tool_kind==TK_ROLLBACK?"Roll back Pi software now?":tool_kind==TK_FAVORITES?"Delete this favorite?":"Switch Wi-Fi? Connection may drop.",15,162,290,COLOR_WARN,2);
+        wrap_at(tool_kind==TK_ROLLBACK?"Roll back Pi software now?":tool_kind==TK_FAVORITES?"Delete this favorite?":tool_kind==TK_APP_DETAIL?"Uninstall this app?":"Switch Wi-Fi? Connection may drop.",15,162,290,COLOR_WARN,2);
         text_at("ENTER confirm     CLEAR cancel",15,197,COLOR_WHITE);
     }
 }
 static uint8_t hub_index(void){return screen==SCREEN_AI_HOME?1:screen==SCREEN_SETTINGS?2:0;}
 static void draw_home(void){
     static const char *const names[3][6]={
-        {"AI Assistant","Camera","Device info","Settings","Power","Exit Pi84"},
+        {"AI Assistant","Camera","Device info","Settings","Power","Apps"},
         {"Continue chat","New chat","Saved chats","Chat tools","AI settings","Usage & limits"},
         {"Wi-Fi & Internet","Appearance","Software update","Advanced","Help","Connection"}
     };
@@ -1145,7 +1167,7 @@ static void check_update(bool manual) {
     // Only a negotiated metadata probe may run in the large chat program.
     // Program data is handled by P84UPD after this program has exited.
     if(!prompt_capable||!update_capable)return;
-    uint8_t b[6]={PI84_SLOT,(uint8_t)PI84_VERSION,(uint8_t)(PI84_VERSION>>8),(uint8_t)(PI84_VERSION>>16),(uint8_t)(PI84_VERSION>>24),13};
+    uint8_t b[6]={PI84_SLOT,(uint8_t)PI84_VERSION,(uint8_t)(PI84_VERSION>>8),(uint8_t)(PI84_VERSION>>16),(uint8_t)(PI84_VERSION>>24),29};
     if(!begin(P_UPDATE_CHECK,b,6,JOB_UPDATE))return;
     update_flow=true;update_manual=false;update_probe=true;update_signal_pending=false;
     update_checked=true;last_update_check=clock();
@@ -1291,6 +1313,12 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
         look_draft=loaded;commit_look();sync_pending=0;return;
     }
     if(job==JOB_TOOL){
+        if(kind==P_APP_VIEW&&(tool_kind==TK_APP_DETAIL||tool_kind==TK_GAME)){
+            uint8_t mode=tool_kind==TK_GAME?1:0,w=mode?10:8;
+            if(n!=3+w*8||data[0]!=mode||data[1]!=w||data[2]!=8){job_failure("Invalid app view");return;}
+            for(uint8_t i=0;i<w*8;i++)if(data[i+3]>7){job_failure("Invalid app pixel");return;}
+            memcpy(app_view,data+3,w*8);app_valid=true;dirty=true;return;
+        }
         if(kind==P_TOOL_BEGIN&&n==4&&data[0]==tool_kind){
             tool_page=(uint16_t)(data[1]|((uint16_t)data[2]<<8));tool_more=data[3]!=0;tool_count=tool_selection=0;dirty=true;return;
         }
@@ -1424,6 +1452,8 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
             }else if(tool_pending==TA_CONNECT){note("Switching Wi-Fi...");}
             else if(tool_pending==TA_PROVIDER){note("Provider selected");}
             else if(tool_pending==TA_DASHBOARD_CLOSE){screen=SCREEN_MENU;tool_text[0]=0;note("Dashboard closed");}
+            else if(tool_pending==TA_APP_INSTALL)app_installed=1;
+            else if(tool_pending==TA_APP_REMOVE)app_installed=0;
             tool_pending=0;
         }
         if(job==JOB_PREF) {draft=prefs;note(prefs.model==0?"Saved. Camera disabled.":"Settings saved");}
@@ -1736,7 +1766,7 @@ static void press(kb_lkey_t key) {
                 }
             }else if(i==0)screen=SCREEN_AI_HOME;
             else if(i==3)screen=SCREEN_SETTINGS;
-            else if(i==5)exiting=true;
+            else if(i==5){if(pi_seen)get_tools(TK_STORE,0);else note("Connect your Pi first");}
             else if(!pi_seen)note("Connect your Pi first");
             else if(i==2){if(system_capable){system_home=true;screen=SCREEN_SYSTEM;system_loaded=false;request_system();}else note("Device info unavailable");}
             else if(i==4){if(power_capable){power_home=true;screen=SCREEN_POWER;power_choice=0;}else note("Power unavailable");}
@@ -1818,6 +1848,36 @@ static void press(kb_lkey_t key) {
         }
     } else if(screen==SCREEN_TOOLS){
         if(job!=JOB_NONE)return;
+        if(tool_kind==TK_APP_DETAIL||tool_kind==TK_GAME){
+            uint8_t b[4];put32(b,app_id);
+            if(tool_confirm){
+                if(key==kb_KeyClear)tool_confirm=0;
+                else if(key==kb_KeyEnter){tool_confirm=0;tool_act(TA_APP_REMOVE,b,4,JOB_TOOL);}
+                return;
+            }
+            if(key==kb_KeyClear||key==kb_KeyMode){get_tools(app_origin,0);return;}
+            if(tool_kind==TK_GAME){
+                uint8_t direction=key==kb_KeyUp?0:key==kb_KeyDown?1:key==kb_KeyLeft?2:key==kb_KeyRight?3:255;
+                if(direction<4)tool_act(TA_APP_MOVE,&direction,1,JOB_TOOL);
+            }else if(key==kb_KeyEnter){
+                if(app_installed==1){
+                    if(tool_act(TA_APP_RUN,b,4,JOB_TOOL)){tool_kind=TK_GAME;app_valid=false;tool_text[0]=0;}
+                }else tool_act(TA_APP_INSTALL,b,4,JOB_TOOL);
+            }else if(key==kb_KeyDel&&app_installed)tool_confirm=1;
+            return;
+        }
+        if(tool_kind>=TK_STORE){
+            if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_HOME;return;}
+            if(key==kb_Key2nd){get_tools(tool_kind==TK_MY_APPS||tool_kind==TK_STORAGE?TK_STORE:TK_MY_APPS,0);return;}
+            if(key==kb_KeyAlpha){get_tools(tool_kind==TK_MY_APPS?TK_STORAGE:tool_kind==TK_STORE?TK_POPULAR:tool_kind==TK_POPULAR?TK_RATED:tool_kind==TK_RATED?TK_NEWEST:TK_STORE,0);return;}
+            if(key==kb_KeyEnter&&tool_selection<tool_count){
+                uint8_t b[4];app_id=tool_rows[tool_selection].id;put32(b,app_id);
+                if(tool_act(TA_APP_DETAIL,b,4,JOB_TOOL)){
+                    app_origin=tool_kind;app_installed=tool_rows[tool_selection].aux<=2?(uint8_t)tool_rows[tool_selection].aux:0;tool_kind=TK_APP_DETAIL;app_valid=false;tool_text[0]=0;
+                }
+                return;
+            }
+        }
         if(tool_confirm){
             if(key==kb_KeyClear){tool_confirm=0;return;}
             if(key==kb_KeyEnter){
@@ -2066,6 +2126,15 @@ static void wait_exit_key(void){
     while(read_key()){}
 }
 int main(void) {
+    #if PI84_SLOT == 0
+    slot_record installed;
+    if(slot_read(0,&installed)&&installed.version==PI84_VERSION&&slot_check(0,&installed)){
+        /* Only delete the reserved legacy backup after the new program
+           successfully launches and validates its own archive marker. */
+        ti_DeleteVar(slot_program(1),OS_TYPE_PROT_PRGM);
+        slot_invalidate(1);
+    }
+    #endif
     deferred_version=update_deferred_load();
     if(updater_skip_auto())update_auto_blocked=true;
     if(slot_receipt_read(&receipt_state,&receipt_slot,&receipt_version)){

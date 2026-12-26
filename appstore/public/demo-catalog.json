@@ -1,0 +1,68 @@
+[
+  {
+    "package": {
+      "id": "star-courier",
+      "name": "Star Courier",
+      "version": 1,
+      "description": "Collect all stars and reach the launch pad.",
+      "author": "Pi84",
+      "sdk": 1,
+      "icon": [
+        "00055000",
+        "00555500",
+        "05566550",
+        "55666655",
+        "05566550",
+        "00555500",
+        "00055000",
+        "00000000"
+      ],
+      "board": [
+        "##########",
+        "#S..*....#",
+        "#.###.##.#",
+        "#...#....#",
+        "###.#.##.#",
+        "#*..#..*.#",
+        "#.....#G.#",
+        "##########"
+      ]
+    },
+    "downloads": 0,
+    "ratings": 0,
+    "rating": null
+  },
+  {
+    "package": {
+      "id": "crystal-maze",
+      "name": "Crystal Maze",
+      "version": 1,
+      "description": "Find your way through the crystal tunnels.",
+      "author": "Pi84",
+      "sdk": 1,
+      "icon": [
+        "00111100",
+        "01222210",
+        "12333321",
+        "12344321",
+        "12344321",
+        "01233210",
+        "00122100",
+        "00011000"
+      ],
+      "board": [
+        "##########",
+        "#S...#...#",
+        "####.#.#.#",
+        "#....#.#.#",
+        "#.####.#.#",
+        "#......#.#",
+        "#.######G#",
+        "##########"
+      ]
+    },
+    "downloads": 0,
+    "ratings": 0,
+    "rating": null
+  }
+]

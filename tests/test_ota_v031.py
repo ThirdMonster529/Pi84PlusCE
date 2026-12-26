@@ -90,15 +90,15 @@ class CalcOTATests(unittest.TestCase):
     def status(self,d):
         return json.loads((Path(d)/"calculator-ota.json").read_text())
     def request(self,link,running=0x301,flags=1):
-        link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,running,flags))
+        link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,running,flags|16))
         payload=link.receive(p.UPDATE_BEGIN,9).payload
         slot,v,size,crc=struct.unpack("<BIHI",payload)
-        self.assertEqual((slot,v),(1,VERSION))
+        self.assertEqual((slot,v),(0,VERSION))
         return Record(v,size,crc)
     def transfer(self,link,record):
         # Use actual C slot storage helper with mock fileioc, and real compiled
         # calculator binary over Linux PTY. Python simulates on-device ACKs.
-        h=self.lib.slot_prepare(1,record.size)
+        h=self.lib.slot_prepare(0,record.size)
         self.assertTrue(h)
         link.ack(calc_ota.ACK_BEGIN)
         offset=0
@@ -115,7 +115,7 @@ class CalcOTATests(unittest.TestCase):
         link.receive(p.UPDATE_END,9)
         link.receive(p.STATUS,0)
         self.lib.ti_Close(h)
-        self.assertTrue(self.lib.slot_check(1,ctypes.byref(record)))
+        self.assertTrue(self.lib.slot_check(0,ctypes.byref(record)))
         link.ack(calc_ota.ACK_VERIFIED,offset)
         link.receive(p.UPDATE_READY,9)
     def test_full_transfer_commit_and_reconnect_confirmation(self):
@@ -126,13 +126,13 @@ class CalcOTATests(unittest.TestCase):
                 with self.assertRaises(AssertionError):link.receive(p.UPDATE_DATA,9,.15)
                 self.transfer(link,record)
                 self.assertEqual(self.status(d)["attempt"]["state"],"awaiting_install")
-                self.assertTrue(self.lib.slot_receipt_write(1,1,VERSION))
-                self.assertEqual(self.lib.slot_commit_detail(1,ctypes.byref(record)),2)
-                self.assertTrue(self.lib.slot_receipt_write(2,1,VERSION))
+                self.assertTrue(self.lib.slot_receipt_write(1,0,VERSION))
+                self.assertEqual(self.lib.slot_commit_detail(0,ctypes.byref(record)),2)
+                self.assertTrue(self.lib.slot_receipt_write(2,0,VERSION))
             state,slot,version=ctypes.c_uint8(),ctypes.c_uint8(),ctypes.c_uint32()
             self.assertTrue(self.lib.slot_receipt_read(ctypes.byref(state),ctypes.byref(slot),ctypes.byref(version)))
             with PTY(d) as link:
-                link.send(p.UPDATE_REPORT,0,calc_ota.REPORT.pack(1,VERSION,state.value,slot.value,version.value))
+                link.send(p.UPDATE_REPORT,0,calc_ota.REPORT.pack(0,VERSION,state.value,slot.value,version.value))
                 link.receive(p.UPDATE_REPORT_OK,0)
                 self.assertEqual(self.status(d)["attempt"]["state"],"running_confirmed")
                 self.assertEqual(self.status(d)["running"]["version"],__version__)
@@ -141,13 +141,13 @@ class CalcOTATests(unittest.TestCase):
             with PTY(d) as link:
                 rec=self.request(link);self.transfer(link,rec)
                 self.lib.mock_fail_archive(True)
-                result=self.lib.slot_commit_detail(1,ctypes.byref(rec))
+                result=self.lib.slot_commit_detail(0,ctypes.byref(rec))
                 self.assertEqual(result,4)
-                self.assertTrue(self.lib.slot_receipt_write(result,1,VERSION))
+                self.assertTrue(self.lib.slot_receipt_write(result,0,VERSION))
                 absent=Record()
-                self.assertFalse(self.lib.slot_read(1,ctypes.byref(absent)))
+                self.assertFalse(self.lib.slot_read(0,ctypes.byref(absent)))
             with PTY(d) as link:
-                link.send(p.UPDATE_REPORT,0,calc_ota.REPORT.pack(0,0x301,4,1,VERSION))
+                link.send(p.UPDATE_REPORT,0,calc_ota.REPORT.pack(1,0x301,4,0,VERSION))
                 link.receive(p.UPDATE_REPORT_OK,0)
                 self.assertEqual(self.status(d)["attempt"]["state"],"program_archive_failed")
     def test_preallocation_failure_and_marker_failure_preserve_active_slot(self):
@@ -205,7 +205,7 @@ class CalcOTATests(unittest.TestCase):
             self.assertEqual(self.status(d)["attempt"]["state"],"running_confirmed")
     def test_manual_check_current_and_restart_ack_gate(self):
         with tempfile.TemporaryDirectory() as d,PTY(d) as link,patch("pi84.remote_update.check",return_value=("ready",(Path(d),"token"))),patch("pi84.remote_update.apply") as apply:
-            link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,VERSION,3))
+            link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,VERSION,19))
             self.assertEqual(link.receive(p.UPDATE_NONE,9).payload,b"RESTART")
             apply.assert_not_called()
             link.ack(calc_ota.ACK_RESTART)
@@ -214,7 +214,7 @@ class CalcOTATests(unittest.TestCase):
             apply.assert_called_once_with((Path(d),"token"))
     def test_manual_older_calculator_prefers_newer_signed_pi(self):
         with tempfile.TemporaryDirectory() as d,PTY(d) as link,patch("pi84.remote_update.check",return_value=("ready",(Path(d),"token"))) as check,patch("pi84.remote_update.apply") as apply:
-            link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,0x303,3))
+            link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,0x303,19))
             self.assertEqual(link.receive(p.UPDATE_NONE,9).payload,b"RESTART")
             self.assertFalse(any(f.kind==p.UPDATE_BEGIN for f in link.frames))
             link.ack(calc_ota.ACK_RESTART)
@@ -228,13 +228,13 @@ class CalcOTATests(unittest.TestCase):
             link.send(p.CANCEL,9)
     def test_auto_no_remote_and_manual_not_configured(self):
         with tempfile.TemporaryDirectory() as d,PTY(d) as link,patch("pi84.remote_update.check",return_value=("disabled",None)) as check:
-            link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,VERSION,1))
+            link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,VERSION,17))
             self.assertEqual(link.receive(p.UPDATE_NONE,9).payload,b"")
             check.assert_not_called()
             # Allow terminal worker cleanup before next independent request.
             until=time.monotonic()+1
             while link.session.active and time.monotonic()<until:time.sleep(.01)
-            link.send(p.UPDATE_CHECK,10,struct.pack("<BIB",0,VERSION,3))
+            link.send(p.UPDATE_CHECK,10,struct.pack("<BIB",0,VERSION,19))
             self.assertIn(b"not configured",link.receive(p.UPDATE_NONE,10).payload)
             check.assert_called_once()
 

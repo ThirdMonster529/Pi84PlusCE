@@ -17,13 +17,15 @@
 #include "legacy_slots.h"
 #include "current_slots.h"
 
-typedef enum { CONNECTING, CHECKING, RESTARTING, DOWNLOADING, VERIFYING, INSTALLING, RESULT, FAILED, STORED } stage_t;
+typedef enum { CONNECTING, CHECKING, RESTARTING, DOWNLOADING, VERIFYING, INSTALLING, RESULT, FAILED, STORED, HISTORY, CONFIRM } stage_t;
 static receiver rx;
 static stage_t stage=CONNECTING;
 static uint8_t source, target;
 static uint32_t source_version;
 static bool manual=true, usb_open, seen, capability, active, exiting, install, open_old, open_stored;
 static bool ack_pending;
+static uint8_t recovery_mode,history_count,history_index;
+static uint32_t history[10],restore_version;
 static uint8_t ack[113],ack_size;
 static uint16_t ack_id, request_id, tx_len, tx_pos;
 static uint8_t serial_buffer[4096], tx[P_FRAME], in[512];
@@ -60,11 +62,31 @@ static void graphics(void){
     for(uint8_t i=0;i<UI_COLORS;i++)colors[i]=gfx_RGBTo1555(theme_rgb[theme][i][0],theme_rgb[theme][i][1],theme_rgb[theme][i][2]);
     gfx_SetPalette(colors,sizeof colors,0);
 }
+static void draw_history(void){
+    gfx_FillScreen(0);box(0,0,320,27,1);text("Pi84 recovery",10,10,4);
+    if(stage==CONFIRM){
+        char v[16],line[44];version_text(v,restore_version);
+        snprintf(line,sizeof line,"Replace P84A with v%s?",v);text(line,12,46,4);
+        wrapped("The Pi keeps the recovery copy. Your current calculator program may be erased. Keep USB and power connected.",12,76,8);
+        text("ENTER: confirm  CLEAR: cancel",12,219,5);
+    }else{
+        for(uint8_t i=0;i<history_count;i++){
+            char v[16],line[40];version_text(v,history[i]);
+            snprintf(line,sizeof line,"%s v%s",i==history_index?">":" ",v);
+            if(i==history_index)box(8,32+16*i,304,15,10);
+            text(line,14,34+16*i,4);
+        }
+        text("UP/DOWN select  ENTER: restore",12,211,5);
+        text("CLEAR: back (first is Pi version)",12,224,5);
+    }
+    gfx_SwapDraw();last_draw=clock();
+}
 static void draw(void){
+    if(stage==HISTORY||stage==CONFIRM){draw_history();return;}
     gfx_FillScreen(0);box(0,0,320,27,1);text("Pi84 updater",10,10,4);text("Dedicated",236,10,5);
     char line[64],v[16];version_text(v,source_version);
-    snprintf(line,sizeof line,"Current: v%s  /  slot %c",v,'A'+source);text(line,12,40,5);
-    if(rx.offer.version){version_text(v,rx.offer.version);snprintf(line,sizeof line,"Target:  v%s  /  slot %c",v,'A'+target);text(line,12,54,4);}
+    snprintf(line,sizeof line,"Current: v%s",v);text(line,12,40,5);
+    if(rx.offer.version){version_text(v,rx.offer.version);snprintf(line,sizeof line,"Target:  v%s / P84A",v);text(line,12,54,4);}
     else text("Checking for signed updates",12,54,4);
     box(12,77,296,18,10);
     bool known=rx.offer.size!=0&&(stage==DOWNLOADING||stage==VERIFYING||stage==INSTALLING||stage==FAILED||stage==STORED);
@@ -92,7 +114,7 @@ static void draw(void){
         snprintf(line,sizeof line,"Updater free RAM: %lu KB",free_ram/1024);text(line,12,190,5);
     }
     box(0,211,320,29,1);
-    if(stage==RESULT||stage==FAILED||stage==STORED)text(stage==STORED?"ENTER: open newer  CLEAR: exit":"ENTER: return to Pi84   CLEAR: exit",8,221,5);
+    if(stage==RESULT||stage==FAILED||stage==STORED)text("ALPHA: restore   ENTER: Pi84   CLEAR: exit",8,221,5);
     else if(stage==INSTALLING)text("Installing - keep both devices powered",10,221,8);
     else text("CLEAR: cancel   Keep USB connected",10,221,5);
     gfx_SwapDraw();animated+=6;last_draw=clock();
@@ -120,6 +142,15 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n){
     if(kind==P_ERROR){message_bytes(data,n);if(strstr(status,"still finishing")||strstr(status,"restarting")){waiting("Waiting for Pi service...");return;}active=false;rx_abort(&rx);stage=FAILED;return;}
     if(kind==P_UPDATE_PROGRESS){message_bytes(data,n);return;}
     if(kind==P_UPDATE_NONE){
+        if(recovery_mode==33&&n>=8&&n<=44&&!memcmp(data,"HIST",4)&&!(n%4)){
+            history_count=(n-4)/4;history_index=0;
+            for(uint8_t i=0;i<history_count;i++){
+                const uint8_t *b=data+4+4*i;
+                history[i]=(uint32_t)b[0]|((uint32_t)b[1]<<8)|((uint32_t)b[2]<<16)|((uint32_t)b[3]<<24);
+                if(!history[i]||history[i]>0xffffffUL){fail("Invalid recovery list.");return;}
+            }
+            active=false;stage=HISTORY;return;
+        }
         if(rx.created){fail("Transfer ended before verification.");return;}
         if(n==7&&!memcmp(data,"RESTART",7)){
             signal(4,0,NULL);manual=false;wait_since=clock();waiting("Pi update verified. Restarting service...");
@@ -129,7 +160,7 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n){
         return;
     }
     if(kind==P_UPDATE_BEGIN){
-        rx_result r=rx_begin(&rx,data,n);
+        rx_result r=rx_begin_single(&rx,data,n,recovery_mode==35?restore_version:0);
         if(r==RX_ALREADY){signal(3,0,"Requested version already stored and verified.");active=false;stage=STORED;rx.received=rx.offer.size;message("A newer verified slot is ready. ENTER opens it.");return;}
         if(r!=RX_OK){fail(rx_message(r));return;}
         stage=DOWNLOADING;bar_width=0;message("Receiving calculator program...");signal(0,0,NULL);
@@ -150,8 +181,8 @@ static void disconnected(void){
     if(pending){usb_UnrefDevice(pending);pending=NULL;}
     parser.used=tx_len=tx_pos=0;seen=capability=ack_pending=false;
     if(exiting)return;
-    if(rx.created){active=false;rx_abort(&rx);stage=FAILED;message("USB interrupted. Previous slot retained.");}
-    else if(stage!=FAILED&&stage!=RESULT&&stage!=STORED){active=false;if(stage!=RESTARTING){stage=CONNECTING;wait_since=clock();message("Waiting for USB connection...");}}
+    if(rx.created){active=false;rx_abort(&rx);stage=FAILED;message("USB interrupted. ALPHA to recover from Pi.");}
+    else if(stage!=FAILED&&stage!=RESULT&&stage!=STORED&&stage!=HISTORY&&stage!=CONFIRM){active=false;if(stage!=RESTARTING){stage=CONNECTING;wait_since=clock();message("Waiting for USB connection...");}}
 }
 static usb_error_t event(usb_event_t e,void *data,usb_callback_data_t *cb){
     usb_error_t error=srl_UsbEventCallback(e,data,cb);if(error!=USB_SUCCESS)return error;
@@ -162,9 +193,11 @@ static usb_error_t event(usb_event_t e,void *data,usb_callback_data_t *cb){
     return USB_SUCCESS;
 }
 static void start_check(void){
-    uint8_t b[6]={source,(uint8_t)source_version,(uint8_t)(source_version>>8),(uint8_t)(source_version>>16),(uint8_t)(source_version>>24),manual?3:1};
+    uint8_t b[10]={source,(uint8_t)source_version,(uint8_t)(source_version>>8),(uint8_t)(source_version>>16),(uint8_t)(source_version>>24),recovery_mode?recovery_mode:manual?19:17,
+        (uint8_t)restore_version,(uint8_t)(restore_version>>8),(uint8_t)(restore_version>>16),(uint8_t)(restore_version>>24)};
+    rx_init(&rx,2,source_version);
     if(++request_id==0)++request_id;
-    if(!send(P_UPDATE_CHECK,request_id,b,6))return;
+    if(!send(P_UPDATE_CHECK,request_id,b,recovery_mode==35?10:6))return;
     active=true;last_progress=last_try=clock();
     if(stage!=RESTARTING){stage=CHECKING;message("Checking Pi and signed GitHub release...");}
 }
@@ -194,48 +227,6 @@ static bool identify(uint8_t s,slot_record *r){
     }
     return false;
 }
-static bool candidate(uint8_t s){
-    uint8_t h=ti_OpenVar(slot_program(s),"r",OS_TYPE_PROT_PRGM),b[2];
-    if(!h)return false;
-    bool ok=ti_GetSize(h)>=4&&ti_GetSize(h)<=MAX_PROGRAM&&ti_Read(b,1,2,h)==2&&b[0]==0xef&&b[1]==0x7b;
-    ti_Close(h);return ok;
-}
-static bool choose_source(void){
-    // A manual sideload may not have a slot receipt or matching build fingerprint.
-    // Do not infer its version from its name. Require a user-confirmed working
-    // source and explicit version; never write the chosen source.
-    const uint32_t versions[]={0x301,0x302,0x303,0x304,0x400,0x401,0x402};
-    bool available[2]={candidate(0),candidate(1)};
-    if(!available[0]&&!available[1])return false;
-    source=available[0]?0:1;unsigned v=0;bool armed=false,pressed=true;
-    graphics();
-    for(;;){
-        gfx_FillScreen(0);box(0,0,320,27,1);text("Pi84 updater: setup",10,10,4);
-        text("Choose your WORKING Pi84 slot.",12,40,4);
-        text("The other slot may be replaced.",12,54,5);
-        text("Verify the version in Pi84 first.",12,68,5);
-        char line[64],ver[16];version_text(ver,versions[v]);
-        snprintf(line,sizeof line,"Slot %c  (LEFT / RIGHT)",'A'+source);text(line,12,99,6);
-        snprintf(line,sizeof line,"Version %s  (UP / DOWN)",ver);text(line,12,120,6);
-        text(armed?"ENTER again to confirm source.":"ENTER: confirm source",12,164,armed?9:4);
-        text("CLEAR: cancel",12,183,5);gfx_SwapDraw();
-        kb_Scan();bool key=kb_AnyKey();
-        if(key&&!pressed){
-            if(kb_IsDown(kb_KeyClear)){gfx_End();return false;}
-            if(kb_IsDown(kb_KeyEnter)){
-                if(armed){source_version=versions[v];gfx_End();return true;}
-                armed=true;
-            }else{
-                armed=false;
-                if(kb_IsDown(kb_KeyLeft)&&available[0])source=0;
-                if(kb_IsDown(kb_KeyRight)&&available[1])source=1;
-                if(kb_IsDown(kb_KeyUp)&&v+1<sizeof versions/sizeof versions[0])v++;
-                if(kb_IsDown(kb_KeyDown)&&v>0)v--;
-            }
-        }
-        pressed=key;
-    }
-}
 static void wait_key(void){while(kb_AnyKey())kb_Scan();do{kb_Scan();}while(!kb_AnyKey());do{kb_Scan();}while(kb_AnyKey());}
 static const char *commit_error(uint8_t r){
     switch(r){case UP_ARCHIVE_FAIL:return "Archive write failed.";case UP_META_FAIL:return "Slot marker write failed.";case UP_META_VERIFY_FAIL:return "Slot marker check failed.";default:return "Program readback failed.";}
@@ -244,12 +235,12 @@ int main(void){
     if(!updater_take(&source,&source_version,&manual)){
         slot_record a,b;bool va=identify(0,&a),vb=identify(1,&b);
         kb_Scan();
-        if((!va&&!vb)||kb_IsDown(kb_KeyAlpha)){
-            if(!choose_source()){os_ClrHome();printf("No source selected.\nPrevious slots unchanged.\n");return 1;}
-        }else{source=vb&&(!va||b.version>a.version)?1:0;source_version=source?b.version:a.version;}
+        if(!va&&!vb){source=0;source_version=0;}
+        else{source=vb&&(!va||b.version>a.version)?1:0;source_version=source?b.version:a.version;}
         manual=true;
     }
-    target=1-source;rx_init(&rx,source,source_version);
+    target=0;rx_init(&rx,2,source_version);
+    kb_Scan();if(!source_version||kb_IsDown(kb_KeyAlpha))recovery_mode=33;
     void *free_ptr=NULL;free_ram=os_MemChk(&free_ptr);
     graphics();last_try=clock()-5*CLOCKS_PER_SEC;wait_since=clock();draw();
     usb_error_t err=usb_Init(event,NULL,srl_GetCDCStandardDescriptors(),USB_DEFAULT_INIT_FLAGS);
@@ -257,12 +248,22 @@ int main(void){
     bool pressed=true;
     while(!exiting){
         if(err==USB_SUCCESS)service();if(exiting)break;
-        kb_Scan();bool key=kb_IsDown(kb_KeyEnter)||kb_IsDown(kb_KeyClear);
+        kb_Scan();bool key=kb_IsDown(kb_KeyEnter)||kb_IsDown(kb_KeyClear)||kb_IsDown(kb_KeyAlpha)||kb_IsDown(kb_KeyUp)||kb_IsDown(kb_KeyDown);
         if(key&&!pressed){
-            if(stage==FAILED||stage==RESULT||stage==STORED){
-                if(kb_IsDown(kb_KeyEnter)){open_stored=stage==STORED;open_old=!open_stored;}
-                exiting=true;
-            }else if(kb_IsDown(kb_KeyClear)){fail("Cancelled. Previous slot retained.");}
+            if(stage==HISTORY){
+                if(kb_IsDown(kb_KeyUp)&&history_index)history_index--;
+                else if(kb_IsDown(kb_KeyDown)&&history_index+1<history_count)history_index++;
+                else if(kb_IsDown(kb_KeyEnter)){restore_version=history[history_index];stage=CONFIRM;}
+                else if(kb_IsDown(kb_KeyClear)){stage=RESULT;message("Recovery cancelled.");}
+            }else if(stage==CONFIRM){
+                if(kb_IsDown(kb_KeyClear))stage=HISTORY;
+                else if(kb_IsDown(kb_KeyEnter)){recovery_mode=35;stage=CONNECTING;wait_since=clock();last_try=clock()-5*CLOCKS_PER_SEC;}
+            }else if(stage==FAILED||stage==RESULT||stage==STORED){
+                if(kb_IsDown(kb_KeyAlpha)){recovery_mode=33;stage=CONNECTING;last_try=clock()-5*CLOCKS_PER_SEC;wait_since=clock();}
+                else if(kb_IsDown(kb_KeyEnter)){open_old=true;exiting=true;}
+                else if(kb_IsDown(kb_KeyClear))exiting=true;
+            }else if(kb_IsDown(kb_KeyAlpha)&&!active&&!rx.created&&stage==CONNECTING){recovery_mode=33;}
+            else if(kb_IsDown(kb_KeyClear)){fail("Cancelled. ALPHA for recovery.");}
         }
         pressed=key;
         if(elapsed(last_draw,40))draw();
@@ -276,10 +277,10 @@ int main(void){
             os_ClrHome();printf("Update installed!\nOpening Pi84...\n");
             int code=os_RunPrgm(slot_program(target),NULL,0,NULL);
             slot_receipt_write(UP_LAUNCH_FAIL,target,rx.offer.version);
-            printf("Launch error: %d\nPrevious slot retained.\nPress any key.\n",code);wait_key();open_old=true;
-        }else{printf("%s\nPrevious slot retained.\nPress any key.\n",commit_error(result));wait_key();open_old=true;}
+            printf("Launch error: %d\nRecover via P84UPD.\nPress any key.\n",code);wait_key();open_old=false;
+        }else{printf("%s\nRecover via P84UPD.\nPress any key.\n",commit_error(result));wait_key();open_old=false;}
     }
-    if(open_stored){int code=os_RunPrgm(slot_program(target),NULL,0,NULL);printf("Launch error: %d\nPress any key.\n",code);wait_key();open_old=true;}
-    if(open_old){updater_set_skip();int code=os_RunPrgm(slot_program(source),NULL,0,NULL);printf("Launch error: %d\nOpen PI84 manually.\nPress any key.\n",code);wait_key();}
+    if(open_stored){int code=os_RunPrgm(slot_program(target),NULL,0,NULL);printf("Launch error: %d\nPress any key.\n",code);wait_key();open_old=false;}
+    if(open_old){updater_set_skip();int code=os_RunPrgm("PI84",NULL,0,NULL);printf("Launch error: %d\nOpen PI84 manually.\nPress any key.\n",code);wait_key();}
     rx_abort(&rx);return 0;
 }

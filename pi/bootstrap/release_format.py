@@ -11,7 +11,7 @@ ASSET = "pi84-runtime.tar.gz"
 MANIFEST = "pi84-manifest.json"
 SIGNATURE = "pi84-manifest.sig"
 MAX_ASSET = 8 * 1024 * 1024
-MAX_PROGRAM = 48000
+MAX_PROGRAM = 60000
 REQUIRED = {"VERSION", "calculator/P84A.8xp", "calculator/P84B.8xp",
             "pi84/__init__.py", "pi84/__main__.py", "pi84/protocol.py",
             "pi84/service.py", "pi84/network.py", "pi84/config.py",
