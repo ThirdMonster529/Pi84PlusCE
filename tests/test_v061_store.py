@@ -54,6 +54,15 @@ class StoreTests(unittest.TestCase):
             with patch.object(c,"fetch_bytes",side_effect=OSError("offline")):
                 with self.assertRaises(OSError):store.download(item)
             self.assertFalse(store.installed())
+    def test_official_public_key_matches_deployed_worker(self):
+        import tomllib
+        repo=Path(__file__).resolve().parents[1]
+        config=tomllib.loads((repo/"appstore"/"wrangler.toml").read_text())
+        self.assertEqual(c.OFFICIAL_COMMUNITY_KEY,config["vars"]["APP_PUBLIC_KEY_BASE64"])
+        self.assertEqual(len(base64.b64decode(c.OFFICIAL_COMMUNITY_KEY,validate=True)),32)
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/"community-catalog.json").write_text(json.dumps({"url":c.DEFAULT_CATALOG}))
+            self.assertIn(b"BEGIN PUBLIC KEY",c.verification_key(root))
     def test_official_key_only_for_official_origin_and_strict_type(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);priv=root/"priv.pem";pub=root/"pub.pem"

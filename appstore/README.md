@@ -78,7 +78,7 @@ publishing and issue a signed firmware update with a new pinned public key.
   Paste the detached signature into the admin review entry; do not reformat
   the JSON after signing. Revoke/reject suspect submissions; do not
   automatically publish AI-generated content.
-- Pi84 0.6.1 defaults to the official live catalog. Its authentic firmware can pin the official community public key so users do not need to install it manually. Until that key is pinned, the candidate permits only the trusted built-in demos by default. To override the catalog, configure root-owned mode-0600
+- Pi84 0.6.1 defaults to the official live catalog. Its authenticated firmware pins the official community public key so users do not need to install it manually. To override the catalog, configure root-owned mode-0600
   /var/lib/pi84/community-catalog.json as
   `{"url":"https://YOUR-CATALOG-ORIGIN"}`. Install the separate public PEM at
   /var/lib/pi84/community-public.pem owned by root, mode 0644. Set `{"url":null}` to opt out of online catalog requests and download stats. No third-party
