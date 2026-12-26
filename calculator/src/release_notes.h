@@ -2,6 +2,6 @@
 #ifndef PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_DATE "2026-12-26"
-#define PI84_PREVIOUS_VERSION "0.6.0"
-#define PI84_RELEASE_CHANGES "- App Store shows real catalog and package transfer progress, verification and installation.\n\n- Developer Studio and moderated online catalog support; local apps remain available offline.\n\n- Existing single-slot OTA recovery and independent app signatures remain in place."
+#define PI84_PREVIOUS_VERSION "0.6.1"
+#define PI84_RELEASE_CHANGES "- Fix missing community trust key: signed apps such as Alien Escape now appear and install from the official App Store without manual key setup.\n\n- Community apps still require a valid separate Ed25519 signature. Firmware OTA security and recovery are unchanged."
 #endif

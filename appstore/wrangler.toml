@@ -18,8 +18,10 @@ binding = "AI"
 
 [vars]
 AI_ENABLED = "true"
-AI_PER_IP = "3"
-AI_DAILY = "25"
+AI_PER_IP = "20"
+AI_DAILY = "100"
+# Public verification key only; the private signing key stays offline.
+APP_PUBLIC_KEY_BASE64 = "vfOjioE0JGOjUF52r9QkA9hRlGHRz/wT2IbCvn5Rs9M="
 
 [[ratelimits]]
 name = "WRITE_LIMITER"

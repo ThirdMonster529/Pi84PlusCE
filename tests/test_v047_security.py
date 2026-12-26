@@ -266,7 +266,7 @@ class Security(unittest.TestCase):
         # The baseline archive and manual assets are matching v0.4.6 binaries
         # locally; CI rebuilds v0.4.7 before running these same assertions.
         d=self.root/"artifact";shutil.copytree(ROOT/"release",d)
-        self.assertIn(artifact.verify(d),("0.4.6","0.4.7","0.4.8","0.5.0","0.5.1","0.5.2","0.5.3","0.6.0","0.6.1"))
+        self.assertIn(artifact.verify(d),("0.4.6","0.4.7","0.4.8","0.5.0","0.5.1","0.5.2","0.5.3","0.6.0","0.6.1","0.6.2"))
         for name in sorted(artifact.MANUAL):
             f=d/name;raw=f.read_bytes()
             f.write_bytes(raw[:-1]+bytes([raw[-1]^1]))

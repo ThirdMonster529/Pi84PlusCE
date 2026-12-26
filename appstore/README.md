@@ -62,7 +62,7 @@ publishing and issue a signed firmware update with a new pinned public key.
   as encrypted Worker secrets with `npx wrangler secret put SECRET_NAME`.
   Generate independent cryptographically random 32-byte values locally.
   Never commit, transmit in chat, or reuse firmware/API credentials.
-- Workers AI uses a capped global daily allowance and per-IP daily cap.
+- Workers AI uses up to 20 attempts per IP and 100 attempts globally per UTC day, with remaining counts and local reset time shown in Studio. Calls dispatched to AI count even if generation fails; locally denied requests do not. Provider quota and short-term rate limits are reported separately.
   The free plan allowance is shared across account models and workloads;
   keep the account on free and disable AI_ENABLED if the quota is exhausted.
 - Admin review: inspect the exact submitted package and test in browser
@@ -78,7 +78,7 @@ publishing and issue a signed firmware update with a new pinned public key.
   Paste the detached signature into the admin review entry; do not reformat
   the JSON after signing. Revoke/reject suspect submissions; do not
   automatically publish AI-generated content.
-- Pi84 0.6.1 defaults to the official live catalog. Its authentic firmware can pin the official community public key so users do not need to install it manually. Until that key is pinned, the candidate permits only the trusted built-in demos by default. To override the catalog, configure root-owned mode-0600
+- Pi84 0.6.2 defaults to the official live catalog. Its authenticated firmware pins the official community public key so users do not need to install it manually. To override the catalog, configure root-owned mode-0600
   /var/lib/pi84/community-catalog.json as
   `{"url":"https://YOUR-CATALOG-ORIGIN"}`. Install the separate public PEM at
   /var/lib/pi84/community-public.pem owned by root, mode 0644. Set `{"url":null}` to opt out of online catalog requests and download stats. No third-party

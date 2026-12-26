@@ -33,3 +33,14 @@ test("anonymous writes unavailable without configured edge limiter",async()=>{
   const response=await worker.fetch(request("apps/star-courier/download",{device:"x".repeat(48)}),env);
   assert.equal(response.status,503);
 });
+
+test("review queue reports incorrect token, unconfigured owner, and a legitimate empty queue distinctly",async()=>{
+ const req=token=>new Request("https://example.invalid/api/admin/submissions",{headers:token?{Authorization:"Bearer "+token}:{}});
+ const blockedDB={prepare(){throw Error("unauthorized request must not access database")}};
+ let r=await worker.fetch(req("wrong"),{ADMIN_TOKEN:"owner",DB:blockedDB});
+ assert.equal(r.status,401);assert.equal((await r.json()).code,"invalid_admin_token");
+ r=await worker.fetch(req("anything"),{DB:blockedDB});
+ assert.equal(r.status,503);assert.equal((await r.json()).code,"admin_not_configured");
+ r=await worker.fetch(req("owner"),{ADMIN_TOKEN:"owner",DB:{prepare(){return {all:async()=>({results:[]})}}}});
+ assert.equal(r.status,200);assert.deepEqual(await r.json(),[]);
+});
