@@ -55,6 +55,8 @@ def main():
         subprocess.run(["make","-j2",f"NAME={name}",f"PI84_SLOT={i}"],cwd=CALC,check=True)
         file=CALC/"bin"/(name+".8xp")
         raw=fmt.ti_payload(file.read_bytes(),i)
+        print(f"{name}: {len(raw)} bytes OTA payload / {fmt.MAX_PROGRAM} bytes; "
+              f"{fmt.MAX_PROGRAM-len(raw)} bytes transfer headroom",flush=True)
         shutil.copyfile(file,RELEASE/file.name)
         shutil.copyfile(file,PI/"calculator"/file.name)
         slot_records.append(f"    {{0x{value:06x}UL,{len(raw)},0x{zlib.crc32(raw)&0xffffffff:08x}UL}},")

@@ -921,7 +921,7 @@ static void draw_tools(void){
             text_at("Arrows: move | CLEAR: back",10,224,COLOR_MUTED);
         }else{
             wrap_at(tool_text,98,35,210,COLOR_WHITE,10);
-            text_at(app_installed?"ENTER: play | DEL: uninstall":"ENTER: install (no permissions)",12,211,COLOR_MUTED);
+            text_at(app_installed==2?"ENTER: update | DEL: uninstall":app_installed?"ENTER: play | DEL: uninstall":"ENTER: install (no permissions)",12,211,COLOR_MUTED);
             text_at("CLEAR: back",12,224,COLOR_MUTED);
         }
     }else if(tool_kind==TK_DASHBOARD){
@@ -1860,7 +1860,7 @@ static void press(kb_lkey_t key) {
                 uint8_t direction=key==kb_KeyUp?0:key==kb_KeyDown?1:key==kb_KeyLeft?2:key==kb_KeyRight?3:255;
                 if(direction<4)tool_act(TA_APP_MOVE,&direction,1,JOB_TOOL);
             }else if(key==kb_KeyEnter){
-                if(app_installed){
+                if(app_installed==1){
                     if(tool_act(TA_APP_RUN,b,4,JOB_TOOL)){tool_kind=TK_GAME;app_valid=false;tool_text[0]=0;}
                 }else tool_act(TA_APP_INSTALL,b,4,JOB_TOOL);
             }else if(key==kb_KeyDel&&app_installed)tool_confirm=1;
@@ -1873,7 +1873,7 @@ static void press(kb_lkey_t key) {
             if(key==kb_KeyEnter&&tool_selection<tool_count){
                 uint8_t b[4];app_id=tool_rows[tool_selection].id;put32(b,app_id);
                 if(tool_act(TA_APP_DETAIL,b,4,JOB_TOOL)){
-                    app_origin=tool_kind;app_installed=tool_rows[tool_selection].aux!=0;tool_kind=TK_APP_DETAIL;app_valid=false;tool_text[0]=0;
+                    app_origin=tool_kind;app_installed=tool_rows[tool_selection].aux<=2?(uint8_t)tool_rows[tool_selection].aux:0;tool_kind=TK_APP_DETAIL;app_valid=false;tool_text[0]=0;
                 }
                 return;
             }

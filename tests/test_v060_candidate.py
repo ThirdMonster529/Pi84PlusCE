@@ -2,6 +2,8 @@
 import ctypes as c
 import json
 import os
+import queue
+import threading
 import struct
 import subprocess
 import tempfile
@@ -9,7 +11,7 @@ import unittest
 import zlib
 from pathlib import Path
 from collections import deque
-from pi84 import recovery, community, protocol
+from pi84 import recovery, community, protocol, calc_ota
 from pi84.release_format import ti_payload
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -65,6 +67,39 @@ class ReceiverTest(unittest.TestCase):
         self.complete(payload(60000));self.init(0x600)
         self.complete(payload(47700),0x503,0x503)
         self.init(0x503);self.complete(payload(47700),0x503,0x503)
+    def test_real_python_sender_to_c_receiver_60000(self):
+        outer=self
+        raw=payload(60000)
+        class Network:
+            def status(self):return "READY"
+        class Link:
+            def __init__(self,folder):
+                self.closed=threading.Event();self.update_acks=queue.Queue()
+                self.ota_journal=calc_ota.Journal(Path(folder)/"status.json")
+                self.network=Network();self.committed=False;self.data_frames=0
+            def emit(self,kind,request=0,payload=b"",cancel=None):
+                if isinstance(payload,str):payload=payload.encode()
+                # Roundtrip real packet framing before simulated calculator handling.
+                frame=protocol.Decoder().feed(protocol.encode(kind,request,payload))[0]
+                if kind==protocol.UPDATE_BEGIN:
+                    outer.assertEqual(outer.lib.rx_begin_single(c.byref(outer.r),frame.payload,len(frame.payload),0),0)
+                    self.update_acks.put(struct.pack("<BH",0,0))
+                elif kind==protocol.UPDATE_DATA:
+                    outer.assertEqual(outer.lib.rx_chunk(c.byref(outer.r),frame.payload,len(frame.payload)),0)
+                    self.data_frames+=1;self.update_acks.put(struct.pack("<BH",1,outer.r.received))
+                elif kind==protocol.UPDATE_END:
+                    outer.assertEqual(outer.lib.rx_verify(c.byref(outer.r)),0)
+                    self.update_acks.put(struct.pack("<BH",2,len(raw)))
+                elif kind==protocol.UPDATE_READY:
+                    outer.assertEqual(outer.lib.rx_commit(c.byref(outer.r)),2);self.committed=True
+        with tempfile.TemporaryDirectory() as d:
+            link=Link(d);header=struct.pack("<BIHI",0,0x600,len(raw),zlib.crc32(raw))
+            frame=protocol.Frame(protocol.UPDATE_CHECK,9,struct.pack("<BIB",0,0x503,17))
+            calc_ota.send_program(link,frame,threading.Event(),header,raw,True)
+            self.assertTrue(link.committed);self.assertEqual(link.data_frames,118)
+            self.assertEqual(link.ota_journal.state["attempt"]["state"],"awaiting_install")
+            link.ota_journal.running(0,0x600)
+            self.assertEqual(link.ota_journal.state["attempt"]["state"],"running_confirmed")
     def test_oversize_and_invalid_target_rejected(self):
         self.assertEqual(self.begin(payload(60001)),1)
         self.assertEqual(self.begin(payload(60000),slot=1),1)
@@ -141,6 +176,34 @@ class CommunityTest(unittest.TestCase):
             s=community.Store(d);item=community.CATALOG[0]
             s.install(item);self.assertEqual(community.Store(d).installed()[item["id"]],item)
             s.uninstall(item);self.assertFalse(s.installed())
+    def test_catalog_wire_and_remote_trust(self):
+        from unittest.mock import patch
+        class Config:
+            def __init__(self,d):self.path=Path(d)/"config.json"
+        class Session:
+            def __init__(self,d):self.cfg=Config(d);self.frames=[]
+            def emit(self,kind,req,payload,cancel):self.frames.append(protocol.Frame(kind,req,payload))
+        with tempfile.TemporaryDirectory() as d:
+            session=Session(d);cancel=threading.Event()
+            official=community.CATALOG[0]
+            fake=dict(official,id="unsigned-new")
+            rows=[{"package":official,"downloads":12,"rating":4.5,"ratings":2},
+                  {"package":fake,"raw":"{}", "signature":"bad"}]
+            with patch.object(community,"remote_catalog",return_value=rows):
+                community.panel(session,protocol.Frame(protocol.TOOL_LIST,2),cancel,community.POPULAR,0)
+            self.assertEqual(len(session.app_rows),2)
+            self.assertNotIn("unsigned-new",session.community.catalog)
+            self.assertIn(b"12 DL",session.frames[1].payload)
+            item_id=struct.pack("<I",1)
+            for action in (community.DETAIL,community.INSTALL,community.RUN):
+                session.frames.clear()
+                community.action(session,protocol.Frame(protocol.TOOL_ACTION,3),cancel,action,item_id)
+                self.assertEqual(session.frames[0].kind,protocol.APP_VIEW)
+            self.assertEqual(session.frames[0].payload[:3],bytes([1,10,8]))
+            community.action(session,protocol.Frame(protocol.TOOL_ACTION,4),cancel,community.MOVE,b"\x03")
+            self.assertEqual(session.app_game.moves,1)
+            community.action(session,protocol.Frame(protocol.TOOL_ACTION,5),cancel,community.REMOVE,item_id)
+            self.assertFalse(session.community.installed())
     def test_signature_tamper(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d);priv=path/"private.pem";pub=path/"public.pem"

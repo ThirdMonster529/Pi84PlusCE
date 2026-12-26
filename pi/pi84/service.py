@@ -226,7 +226,12 @@ class Session:
                 # Legacy receivers cannot handle a larger image. Old programs
                 # stay usable while the owner installs the new updater.
                 if result and result!="WAIT" and (version_number(__version__)>=0x600 or len(result[1])>48000):
-                    self.emit(p.UPDATE_NONE,req,b"Install new P84UPD for v0.6.0.",cancel);return
+                    # Old automatic probes must not misinterpret migration
+                    # guidance as an update offer. Explicit updater requests
+                    # receive the user-facing one-time installation message.
+                    flags=frame.payload[5] if len(frame.payload)==6 else 1
+                    detail=b"" if flags&4 else b"Install new P84UPD for v0.6.0."
+                    self.emit(p.UPDATE_NONE,req,detail,cancel);return
             slot, running = struct.unpack_from("<BI",frame.payload)
             modern = len(frame.payload)>=6
             manual = modern and bool(frame.payload[5]&2) and frame.payload[5]!=35

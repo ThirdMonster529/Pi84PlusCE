@@ -258,8 +258,10 @@ def panel(session,frame,cancel,kind,page):
     session.emit(p.TOOL_BEGIN,frame.request,struct.pack("<BHB",kind,page,int(start+6<len(rows))),cancel)
     for i,item in enumerate(rows[start:start+6],start+1):
         stats=store.stats.get(item["id"],(0,0,0,0))
-        status=f"{len(encode(item))} B" if kind==STORAGE else f"{stats[0]} DL" if kind==POPULAR else f"{stats[2]:.1f} stars ({stats[1]})" if kind==RATED else ("Installed" if item["id"] in installed else "Free")
-        session.emit(p.TOOL_ROW,frame.request,struct.pack("<II",i,int(item["id"] in installed))+
+        old=installed.get(item["id"])
+        state=2 if old and old["version"]<item["version"] else int(old is not None)
+        status=f"{len(encode(item))} B" if kind==STORAGE else f"{stats[0]} DL" if kind==POPULAR else f"{stats[2]:.1f} stars ({stats[1]})" if kind==RATED else ("Update available" if state==2 else "Installed" if state else "Free")
+        session.emit(p.TOOL_ROW,frame.request,struct.pack("<II",i,state)+
                      (item["name"]+"\n"+status+" | "+item["description"]).encode("ascii")[:118],cancel)
 
 def action(session,frame,cancel,kind,data):
