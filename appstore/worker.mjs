@@ -48,7 +48,7 @@ async function aiAssist(req,env){
   }};
   let result;
   try{
-    result=await env.AI.run("@cf/meta/llama-3.1-8b-instruct",{messages:[{role:"system",content:system},{role:"user",content:JSON.stringify({request:b.prompt,current})}],max_tokens:1000,temperature:0.1,response_format:{type:"json_schema",json_schema:schema}});
+    result=await env.AI.run("@cf/openai/gpt-oss-20b",{messages:[{role:"system",content:system},{role:"user",content:JSON.stringify({request:b.prompt,current})}],max_tokens:1000,reasoning_effort:"low",temperature:0.1,response_format:{type:"json_schema",json_schema:schema}});
   }catch{return json({error:"Workers AI could not run the model right now. The manual editor is still available."},503)}
   try{
     const r=result?.response??result?.choices?.[0]?.message?.content;

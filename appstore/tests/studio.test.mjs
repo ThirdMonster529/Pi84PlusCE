@@ -14,7 +14,7 @@ const call=(env,path,body,admin=false,ip="203.0.113.10")=>worker.fetch(new Reque
 async function key(env){const k=await crypto.subtle.generateKey("Ed25519",true,["sign","verify"]);env.APP_PUBLIC_KEY_BASE64=Buffer.from(await crypto.subtle.exportKey("raw",k.publicKey)).toString("base64");return async raw=>Buffer.from(await crypto.subtle.sign("Ed25519",k.privateKey,new TextEncoder().encode(raw))).toString("base64")}
 test("studio prompt has fixed SDK context, output checked, individual and global limits enforced",async()=>{
  const {env}=fixture();let calls=0;env.AI_ENABLED="true";env.AI_PER_IP="1";env.AI_DAILY="2";
- env.AI={run:async(model,input)=>{calls++;assert.equal(model,"@cf/meta/llama-3.1-8b-instruct");assert.match(input.messages[0].content,/declarative, data-only/);assert.match(input.messages[0].content,/No scripts/);assert.ok(input.max_tokens<=1000);assert.equal(input.response_format.type,"json_schema");assert.equal(input.response_format.json_schema.additionalProperties,false);return {response:{...TEMPLATE,id:"space-maze"}}}};
+ env.AI={run:async(model,input)=>{calls++;assert.equal(model,"@cf/openai/gpt-oss-20b");assert.match(input.messages[0].content,/declarative, data-only/);assert.match(input.messages[0].content,/No scripts/);assert.ok(input.max_tokens<=1000);assert.equal(input.response_format.type,"json_schema");assert.equal(input.response_format.json_schema.additionalProperties,false);return {response:{...TEMPLATE,id:"space-maze"}}}};
  assert.equal((await call(env,"studio/ai",{prompt:"make a maze"})).status,200);
  assert.equal((await call(env,"studio/ai",{prompt:"again"})).status,429);
  assert.equal((await call(env,"studio/ai",{prompt:"again"},false,"203.0.113.11")).status,200);
