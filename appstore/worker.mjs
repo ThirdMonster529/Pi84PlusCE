@@ -14,6 +14,11 @@ async function authorized(req,env){
   for(let i=0;i<a.length;i++)dif|=a.charCodeAt(i)^b.charCodeAt(i);
   return dif===0;
 }
+function ownerDenied(env){
+  return env.ADMIN_TOKEN
+    ? json({code:"invalid_admin_token",error:"Incorrect admin token. Check the token and try again."},401)
+    : json({code:"admin_not_configured",error:"Owner access is not configured. Set the ADMIN_TOKEN secret in Cloudflare."},503);
+}
 async function appSignature(raw,signature,env){
   if(typeof raw!=="string"||raw.length>8192||typeof signature!=="string"||signature.length>100||!env.APP_PUBLIC_KEY_BASE64)throw Error("Signature missing");
   const key=await crypto.subtle.importKey("raw",Uint8Array.from(atob(env.APP_PUBLIC_KEY_BASE64),c=>c.charCodeAt(0)),{name:"Ed25519"},false,["verify"]);
@@ -131,12 +136,12 @@ export default {
      return json({ok:true,receipt:hash,duplicate:result.meta?.changes===0},202);
    }
    if(req.method==="GET"&&path==="/api/admin/submissions"){
-     if(!await authorized(req,env))return json({error:"Unauthorized"},401);
+     if(!await authorized(req,env))return ownerDenied(env);
      const rows=await env.DB.prepare("SELECT hash,app_id,package,created,status FROM submissions WHERE status='pending' ORDER BY created LIMIT 100").all();
      return json(rows.results);
    }
    if(req.method==="POST"&&path==="/api/admin/reject"){
-     if(!await authorized(req,env))return json({error:"Unauthorized"},401);
+     if(!await authorized(req,env))return ownerDenied(env);
      const b=await body(req,1024);if(typeof b.hash!=="string"||!/^[a-f0-9]{64}$/.test(b.hash))return json({error:"Invalid receipt"},400);
      await env.DB.prepare("UPDATE submissions SET status='rejected' WHERE hash=? AND status='pending'").bind(b.hash).run();return json({ok:true});
    }
@@ -179,7 +184,7 @@ export default {
     return json({ok:true});
    }
    if(path==="/api/admin/publish"&&req.method==="POST"){
-     if(!await authorized(req,env))return json({error:"Unauthorized"},401);
+     if(!await authorized(req,env))return ownerDenied(env);
      const b=await body(req);const item=await appSignature(b.raw,b.signature,env);
      if(["star-courier","crystal-maze"].includes(item.id))return json({error:"Built-in app ID reserved"},409);
      if(b.receipt!==undefined){const h=await digest(b.raw);if(b.receipt!==h)return json({error:"Receipt does not match exact signed bytes"},400);const pending=await env.DB.prepare("SELECT package FROM submissions WHERE hash=? AND status='pending'").bind(h).first();if(!pending||pending.package!==b.raw)return json({error:"No such pending submission"},409)}
@@ -190,7 +195,7 @@ export default {
      if(b.receipt)await env.DB.prepare("UPDATE submissions SET status='published' WHERE hash=? AND status='pending'").bind(b.receipt).run();return json({ok:true});
    }
    if(path==="/api/admin/revoke"&&req.method==="POST"){
-     if(!await authorized(req,env))return json({error:"Unauthorized"},401);
+     if(!await authorized(req,env))return ownerDenied(env);
      const b=await body(req,1024);if(typeof b.id!=="string"||!ID.test(b.id)||["star-courier","crystal-maze"].includes(b.id))return json({error:"Invalid community app ID"},400);
      await env.DB.prepare("UPDATE apps SET revoked=1 WHERE id=?").bind(b.id).run();return json({ok:true});
    }

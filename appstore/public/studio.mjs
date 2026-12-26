@@ -6,7 +6,7 @@ const encoder=new TextEncoder();
 const digest=async raw=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",raw)),v=>v.toString(16).padStart(2,"0")).join("");
 let catalog=[],live=false,capabilities={},selected=null,preview=null,previousAI=null,requestID=0,aiBusy=false,quotaRequest=0;
 const api=async(path,data,admin)=>{const headers={...(admin?{Authorization:"Bearer "+admin}:{}),...(data===undefined?{}:{"Content-Type":"application/json"})};
- const r=await fetch("/api/"+path,{method:data===undefined?"GET":"POST",headers,cache:"no-store",...(data===undefined?{}:{body:JSON.stringify(data)})});
+ const r=await fetch("/api/"+path,{method:data===undefined?"GET":"POST",headers,cache:"no-store",...(path.startsWith("admin/")?{signal:AbortSignal.timeout(15000)}:{}),...(data===undefined?{}:{body:JSON.stringify(data)})});
  let result;try{result=await r.json()}catch{throw Error("Store service unavailable")}
  if(!r.ok){const e=Error(result.error||"Request failed ("+r.status+")");e.payload=result;throw e}return result};
 function renderAIQuota(){
@@ -99,13 +99,57 @@ $("generate").onclick=async()=>{if(!capabilities.ai||aiBusy||capabilities.aiQuot
  catch(e){if(e.payload?.quota)capabilities.aiQuota=e.payload.quota;status("aiStatus",e.message,true)}finally{aiBusy=false;renderAIQuota();await refreshAIQuota()}};
 $("undoAi").onclick=()=>{if(previousAI!==null){$("editor").value=previousAI;previousAI=null;$("undoAi").disabled=true;saveDraft();validateEditor();status("aiStatus","Previous source restored.")}};
 $("submit").onclick=async()=>{const p=validateEditor();if(!p||!capabilities.submissions)return;if(!window.confirm("Send this exact app package to the owner for review?"))return;$("submit").disabled=true;try{const result=await api("submissions",{package:p});status("validation","Submitted for review. Receipt: "+result.receipt)}catch(e){status("validation",e.message,true)}finally{$("submit").disabled=!capabilities.submissions}};
-$("ownerBtn").onclick=()=>$("owner").showModal();$("closeOwner").onclick=()=>$("owner").close();$("owner").addEventListener("close",()=>{$("adminToken").value="";$("queue").replaceChildren();$("sig").value="";$("raw").value="";$("receipt").value=""});
-async function loadQueue(){const rows=await api("admin/submissions",undefined,$("adminToken").value);$("queue").replaceChildren();for(const row of rows){const item=JSON.parse(row.package),box=el("div",undefined,"queue-item"),actions=el("div",undefined,"actions"),review=el("button","Review","ghost"),reject=el("button","Reject","ghost");review.onclick=()=>{$("raw").value=row.package;$("receipt").value=row.hash;$("sig").value="";status("adminStatus","Review exact source and sign it offline.")};reject.onclick=async()=>{if(!window.confirm("Reject this submission?"))return;try{await api("admin/reject",{hash:row.hash},$("adminToken").value);await loadQueue();status("adminStatus","Rejected")}catch(e){status("adminStatus",e.message,true)}};actions.append(review,reject);box.append(el("strong",item.name+" · v"+item.version),el("p",item.description,"muted"),actions);$("queue").append(box)}if(!rows.length)$("queue").append(el("p","No pending submissions.","muted"))}
-$("loadQueue").onclick=async()=>{try{await loadQueue();status("adminStatus","Queue loaded")}catch(e){status("adminStatus",e.message,true)}};
+let ownerRequest=0;
+const ownerToken=()=>$("adminToken").value.trim();
+function ownerMessage(message,kind="info"){
+ const x=$("adminLoginStatus");x.textContent=message;x.classList.toggle("error",kind==="error");x.classList.toggle("success",kind==="success");
+}
+function clearOwnerReview(){
+ $("queue").replaceChildren();$("sig").value="";$("raw").value="";$("receipt").value="";
+}
+function resetOwnerLogin(){
+ ++ownerRequest;clearOwnerReview();$("loadQueue").disabled=false;$("loadQueue").textContent="Load review queue";$("adminToken").removeAttribute("aria-invalid");
+ ownerMessage("Enter your admin token to load pending apps.");status("adminStatus","");
+}
+$("ownerBtn").onclick=()=>{$("owner").showModal();resetOwnerLogin()};
+$("closeOwner").onclick=()=>$("owner").close();
+$("owner").addEventListener("close",()=>{$("adminToken").value="";resetOwnerLogin()});
+$("adminToken").oninput=resetOwnerLogin;
+function ownerError(e){
+ if(e.payload?.code==="invalid_admin_token"||e.message==="Unauthorized")return "Incorrect admin token. Check the token and try again.";
+ if(e.payload?.code==="admin_not_configured")return "Owner access is not configured. Set the ADMIN_TOKEN secret in Cloudflare.";
+ if(e.name==="TimeoutError"||e.name==="AbortError")return "The review server did not respond. Please retry.";
+ if(e instanceof TypeError)return "Could not connect to the review server. Check your connection and retry.";
+ return e.message||"Could not load the review queue.";
+}
+async function loadQueue(){
+ const token=ownerToken();if(!token)throw Error("Enter your admin token first.");
+ const rows=await api("admin/submissions",undefined,token);
+ if(!$("owner").open||ownerToken()!==token)return null;
+ if(!Array.isArray(rows))throw Error("Invalid review queue response.");
+ $("queue").replaceChildren();
+ for(const row of rows){
+  const item=JSON.parse(row.package),box=el("div",undefined,"queue-item"),actions=el("div",undefined,"actions"),review=el("button","Review","ghost"),reject=el("button","Reject","ghost");
+  review.onclick=()=>{$("raw").value=row.package;$("receipt").value=row.hash;$("sig").value="";status("adminStatus","Review exact source and sign it offline.")};
+  reject.onclick=async()=>{if(!window.confirm("Reject this submission?"))return;try{await api("admin/reject",{hash:row.hash},ownerToken());const count=await loadQueue();if(count!==null)ownerMessage(count?count+" pending app"+(count===1?"":"s")+".":"No pending submissions.","success");status("adminStatus","Rejected")}catch(e){status("adminStatus",ownerError(e),true)}};
+  actions.append(review,reject);box.append(el("strong",item.name+" · v"+item.version),el("p",item.description,"muted"),actions);$("queue").append(box)
+ }
+ if(!rows.length)$("queue").append(el("p","No pending submissions.","muted"));
+ return rows.length;
+}
+$("loadQueue").onclick=async()=>{
+ const t=ownerToken();
+ if(!t){$("adminToken").setAttribute("aria-invalid","true");ownerMessage("Enter your admin token first.","error");$("adminToken").focus();return}
+ const id=++ownerRequest;clearOwnerReview();$("adminToken").removeAttribute("aria-invalid");$("loadQueue").disabled=true;$("loadQueue").textContent="Checking token…";ownerMessage("Checking admin token and loading pending apps…");
+ try{const count=await loadQueue();if(id!==ownerRequest||count===null)return;ownerMessage(count?"Token accepted. "+count+" pending app"+(count===1?"":"s")+" ready for review.":"Token accepted. No pending submissions.","success")}
+ catch(e){if(id!==ownerRequest)return;clearOwnerReview();if(e.payload?.code==="invalid_admin_token"||e.message==="Unauthorized")$("adminToken").setAttribute("aria-invalid","true");ownerMessage(ownerError(e),"error")}
+ finally{if(id===ownerRequest){$("loadQueue").disabled=false;$("loadQueue").textContent="Load review queue"}}
+};
+$("adminToken").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$("loadQueue").click()}};
 $("raw").oninput=()=>{$("receipt").value=""};
-$("saveReviewFile").onclick=()=>{try{const p=valid(JSON.parse($("raw").value));saveFile(encoder.encode($("raw").value),p.id+"-review.json")}catch(e){status("adminStatus",e.message,true)}};
-$("publish").onclick=async()=>{try{if(!window.confirm("Publish this signed community package?"))return;const raw=$("raw").value,signature=$("sig").value.trim(),receipt=$("receipt").value;await api("admin/publish",{raw,signature,...(receipt?{receipt}:{})},$("adminToken").value);status("adminStatus","Published");$("sig").value="";await load();await loadQueue()}catch(e){status("adminStatus",e.message,true)}};
-$("revoke").onclick=async()=>{if(!window.confirm("Unlist this app from the catalog? Installed copies will remain."))return;try{await api("admin/revoke",{id:$("revokeId").value.trim()},$("adminToken").value);status("adminStatus","Unlisted");await load()}catch(e){status("adminStatus",e.message,true)}};
+$("saveReviewFile").onclick=()=>{try{const p=valid(JSON.parse($("raw").value));saveFile(encoder.encode($("raw").value),p.id+"-review.json")}catch(e){status("adminStatus",ownerError(e),true)}};
+$("publish").onclick=async()=>{try{if(!window.confirm("Publish this signed community package?"))return;const raw=$("raw").value,signature=$("sig").value.trim(),receipt=$("receipt").value;await api("admin/publish",{raw,signature,...(receipt?{receipt}:{})},ownerToken());status("adminStatus","Published");$("sig").value="";await load();await loadQueue()}catch(e){status("adminStatus",ownerError(e),true)}};
+$("revoke").onclick=async()=>{if(!window.confirm("Unlist this app from the catalog? Installed copies will remain."))return;try{await api("admin/revoke",{id:$("revokeId").value.trim()},ownerToken());status("adminStatus","Unlisted");await load()}catch(e){status("adminStatus",ownerError(e),true)}};
 try{const draft=localStorage.getItem("pi84-studio-draft");if(draft){$("editor").value=draft;validateEditor()}else setEditor(TEMPLATE)}catch{setEditor(TEMPLATE)}
 navigate(location.hash==="#studio"?"studio":"store");load();
 setInterval(()=>{if(!document.hidden&&!$("studio").hidden&&!aiBusy)refreshAIQuota()},60000);
