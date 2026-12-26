@@ -20,6 +20,7 @@ from pathlib import Path
 from .durability import replace_synced
 from . import protocol as p
 
+DEFAULT_CATALOG = "https://pi84-community-store.thirdmonster141.workers.dev"
 MAX_PACKAGE = 8192
 MAX_APPS = 64
 APP_BUDGET = 1024 * 1024
@@ -100,10 +101,11 @@ def config_file(path, maximum):
 
 def endpoint(folder):
     path=Path(folder)/"community-catalog.json"
-    if not path.exists():return None
+    if not path.exists():return DEFAULT_CATALOG if Path(folder)==Path("/var/lib/pi84") else None
     cfg=json.loads(config_file(path,2048))
     if not isinstance(cfg,dict) or set(cfg)!={"url"}:raise ValueError("Invalid catalog settings")
     url=cfg["url"]
+    if url is None:return None  # explicit offline opt-out
     if not isinstance(url,str) or len(url)>256:raise ValueError("Invalid catalog URL")
     u=urlsplit(url)
     if u.scheme!="https" or not u.hostname or u.username or u.password or u.query or u.fragment or u.path not in ("","/"):

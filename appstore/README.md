@@ -35,10 +35,10 @@ Backend tests: `node --test appstore/tests/*.test.mjs` (Node 22+).
   Paste the detached signature into the admin review entry; do not reformat
   the JSON after signing. Revoke/reject suspect submissions; do not
   automatically publish AI-generated content.
-- On a Pi configure root-owned mode-0600
+- Pi84 0.6.1 defaults to the official live catalog. To override it, configure root-owned mode-0600
   /var/lib/pi84/community-catalog.json as
   `{"url":"https://YOUR-CATALOG-ORIGIN"}`. Install the separate public PEM at
-  /var/lib/pi84/community-public.pem owned by root, mode 0644. No third-party
+  /var/lib/pi84/community-public.pem owned by root, mode 0644. Set `{"url":null}` to opt out of online catalog requests and download stats. No third-party
   install is allowed without a pinned public key. Built-in demos have a
   firmware-authenticated offline fallback.
 - Download counts deduplicate a random device token per app per day; reviews
