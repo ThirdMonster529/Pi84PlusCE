@@ -4,11 +4,25 @@ const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefine
 const status=(id,message,error=false)=>{$(id).textContent=message;$(id).classList.toggle("error",error)};
 const encoder=new TextEncoder();
 const digest=async raw=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",raw)),v=>v.toString(16).padStart(2,"0")).join("");
-let catalog=[],live=false,capabilities={},selected=null,preview=null,previousAI=null,requestID=0;
+let catalog=[],live=false,capabilities={},selected=null,preview=null,previousAI=null,requestID=0,aiBusy=false,quotaRequest=0;
 const api=async(path,data,admin)=>{const headers={...(admin?{Authorization:"Bearer "+admin}:{}),...(data===undefined?{}:{"Content-Type":"application/json"})};
  const r=await fetch("/api/"+path,{method:data===undefined?"GET":"POST",headers,cache:"no-store",...(data===undefined?{}:{body:JSON.stringify(data)})});
  let result;try{result=await r.json()}catch{throw Error("Store service unavailable")}
- if(!r.ok)throw Error(result.error||"Request failed ("+r.status+")");return result};
+ if(!r.ok){const e=Error(result.error||"Request failed ("+r.status+")");e.payload=result;throw e}return result};
+function renderAIQuota(){
+ const q=capabilities.aiQuota;
+ $("aiState").textContent=!capabilities.ai?"Not connected":q&&q.remaining===0?"Daily limit reached":aiBusy?"Generating…":"Available";
+ $("generate").disabled=!capabilities.ai||aiBusy||!!(q&&q.remaining===0);
+ if(!capabilities.ai||!q){$("aiQuota").textContent=capabilities.ai?"Request allowance unavailable; refresh to check.":"AI is not connected.";return}
+ const date=new Date(q.resetAt);
+ const reset=Number.isNaN(date.getTime())?"00:00 UTC":date.toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
+ $("aiQuota").textContent=q.perIpRemaining+"/"+q.perIpLimit+" personal requests left · "+q.globalRemaining+"/"+q.globalLimit+" shared requests left · Resets "+reset+" (00:00 UTC)";
+}
+async function refreshAIQuota(){
+ if(!live)return;
+ const id=++quotaRequest;
+ try{const result=await api("status");if(id!==quotaRequest)return;capabilities={...capabilities,ai:result.ai,aiQuota:result.aiQuota};renderAIQuota();}catch{if(id===quotaRequest){capabilities.aiQuota=null;renderAIQuota()}}
+}
 function paintIcon(canvas,p){const ctx=canvas.getContext("2d");canvas.width=canvas.height=8;for(let y=0;y<8;y++)for(let x=0;x<8;x++){ctx.fillStyle=PALETTE[Number(p.icon[y][x])];ctx.fillRect(x,y,1,1)}}
 function render(){
  const q=$("search").value.trim().toLowerCase(),sort=$("sort").value;
@@ -28,7 +42,7 @@ async function load(){
    if(id!==requestID)return;catalog=rows.filter(r=>{try{valid(r.package);return true}catch{return false}});live=true;
    try{capabilities=await api("status")}catch{capabilities={}}
  }catch{try{const response=await fetch("./demo-catalog.json");catalog=(await response.json()).filter(r=>valid(r.package));}catch{catalog=[]}live=false;capabilities={}}
- finally{if(id===requestID){$("refresh").disabled=false;$("connection").textContent=live?"● Online catalog":"○ Local preview";$("connection").classList.toggle("offline",!live);status("catalogStatus",live?"Live community catalog":"Offline demo catalog — downloads are local files, statistics and submissions are not live.",!live);$("aiState").textContent=capabilities.ai?"Available":"Not connected";$("generate").disabled=!capabilities.ai;$("submit").disabled=!capabilities.submissions;render()}}
+ finally{if(id===requestID){$("refresh").disabled=false;$("connection").textContent=live?"● Online catalog":"○ Local preview";$("connection").classList.toggle("offline",!live);status("catalogStatus",live?"Live community catalog":"Offline demo catalog — downloads are local files, statistics and submissions are not live.",!live);renderAIQuota();$("submit").disabled=!capabilities.submissions;render()}}
 }
 function device(){let d;try{d=localStorage.getItem("pi84-store-device")}catch{}if(!/^[a-f0-9]{48}$/.test(d||"")){d=Array.from(crypto.getRandomValues(new Uint8Array(24)),v=>v.toString(16).padStart(2,"0")).join("");try{localStorage.setItem("pi84-store-device",d)}catch{}}return d}
 function saveFile(data,name,type="application/json"){const url=URL.createObjectURL(new Blob([data],{type})),a=el("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
@@ -60,7 +74,7 @@ $("downloadSig").onclick=()=>{try{const p=selected.package,sig=Uint8Array.from(a
 $("sendReview").onclick=async()=>{const row=selected;if(!row||!live)return;$("sendReview").disabled=true;try{await api("apps/"+row.package.id+"/reviews",{device:device(),stars:Number($("stars").value),body:$("review").value});await show(row);status("detailStatus","Review saved");await load()}catch(e){status("detailStatus",e.message,true)}finally{$("sendReview").disabled=!live}};
 $("closeDetails").onclick=()=>$("details").close();
 $("search").oninput=$("sort").onchange=render;$("refresh").onclick=load;
-function navigate(section){const studio=section==="studio";$("store").hidden=studio;$("studio").hidden=!studio;$("navStore").classList.toggle("active",!studio);$("navStudio").classList.toggle("active",studio);if(location.hash!=="#"+section)history.replaceState(null,"","#"+section)}
+function navigate(section){const studio=section==="studio";$("store").hidden=studio;$("studio").hidden=!studio;$("navStore").classList.toggle("active",!studio);$("navStudio").classList.toggle("active",studio);if(location.hash!=="#"+section)history.replaceState(null,"","#"+section);if(studio&&live&&!aiBusy)refreshAIQuota()}
 $("navStore").onclick=()=>navigate("store");$("navStudio").onclick=$("createApp").onclick=()=>navigate("studio");window.addEventListener("hashchange",()=>navigate(location.hash==="#studio"?"studio":"store"));
 function setEditor(p){$("editor").value=JSON.stringify(p,null,2);saveDraft();validateEditor()}
 function saveDraft(){try{localStorage.setItem("pi84-studio-draft",$("editor").value)}catch{}}
@@ -79,10 +93,10 @@ for(const button of document.querySelectorAll("[data-move]"))button.onclick=()=>
 $("game").onkeydown=e=>{const dir=["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].indexOf(e.key);if(dir>=0){e.preventDefault();move(dir)}};
 $("resetGame").onclick=()=>{if(preview)startPreview(preview.package)};
 $("sdkGuide").textContent=SDK_GUIDE;
-$("generate").onclick=async()=>{if(!capabilities.ai)return;const prompt=$("prompt").value.trim();if(!prompt)return status("aiStatus","Describe the app you want.",true);let current;try{current=$("aiMode").value==="new"?null:readEditor()}catch{return status("aiStatus","Fix or reset the current source before requesting an edit.",true)}
- const starting=$("editor").value;$("generate").disabled=true;status("aiStatus","Generating and validating SDK package…");
- try{const result=await api("studio/ai",{prompt,current});valid(result.package);if($("editor").value!==starting)throw Error("Editor changed while AI was working. Request again to avoid overwriting your changes.");previousAI=starting;$("undoAi").disabled=false;setEditor(result.package);status("aiStatus","AI package validated. Test and edit before submitting.")}
- catch(e){status("aiStatus",e.message,true)}finally{$("generate").disabled=!capabilities.ai}};
+$("generate").onclick=async()=>{if(!capabilities.ai||aiBusy||capabilities.aiQuota?.remaining===0)return;const prompt=$("prompt").value.trim();if(!prompt)return status("aiStatus","Describe the app you want.",true);let current;try{current=$("aiMode").value==="new"?null:readEditor()}catch{return status("aiStatus","Fix or reset the current source before requesting an edit.",true)}
+ const starting=$("editor").value;aiBusy=true;++quotaRequest;renderAIQuota();status("aiStatus","Generating and validating SDK package…");
+ try{const result=await api("studio/ai",{prompt,current});if(result.quota)capabilities.aiQuota=result.quota;valid(result.package);if($("editor").value!==starting)throw Error("Editor changed while AI was working. Request again to avoid overwriting your changes.");previousAI=starting;$("undoAi").disabled=false;setEditor(result.package);status("aiStatus","AI package validated. Test and edit before submitting.")}
+ catch(e){if(e.payload?.quota)capabilities.aiQuota=e.payload.quota;status("aiStatus",e.message,true)}finally{aiBusy=false;renderAIQuota();await refreshAIQuota()}};
 $("undoAi").onclick=()=>{if(previousAI!==null){$("editor").value=previousAI;previousAI=null;$("undoAi").disabled=true;saveDraft();validateEditor();status("aiStatus","Previous source restored.")}};
 $("submit").onclick=async()=>{const p=validateEditor();if(!p||!capabilities.submissions)return;if(!window.confirm("Send this exact app package to the owner for review?"))return;$("submit").disabled=true;try{const result=await api("submissions",{package:p});status("validation","Submitted for review. Receipt: "+result.receipt)}catch(e){status("validation",e.message,true)}finally{$("submit").disabled=!capabilities.submissions}};
 $("ownerBtn").onclick=()=>$("owner").showModal();$("closeOwner").onclick=()=>$("owner").close();$("owner").addEventListener("close",()=>{$("adminToken").value="";$("queue").replaceChildren();$("sig").value="";$("raw").value="";$("receipt").value=""});
@@ -94,3 +108,5 @@ $("publish").onclick=async()=>{try{if(!window.confirm("Publish this signed commu
 $("revoke").onclick=async()=>{if(!window.confirm("Unlist this app from the catalog? Installed copies will remain."))return;try{await api("admin/revoke",{id:$("revokeId").value.trim()},$("adminToken").value);status("adminStatus","Unlisted");await load()}catch(e){status("adminStatus",e.message,true)}};
 try{const draft=localStorage.getItem("pi84-studio-draft");if(draft){$("editor").value=draft;validateEditor()}else setEditor(TEMPLATE)}catch{setEditor(TEMPLATE)}
 navigate(location.hash==="#studio"?"studio":"store");load();
+setInterval(()=>{if(!document.hidden&&!$("studio").hidden&&!aiBusy)refreshAIQuota()},60000);
+window.addEventListener("focus",()=>{if(!$("studio").hidden&&!aiBusy)refreshAIQuota()});

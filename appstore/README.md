@@ -62,7 +62,7 @@ publishing and issue a signed firmware update with a new pinned public key.
   as encrypted Worker secrets with `npx wrangler secret put SECRET_NAME`.
   Generate independent cryptographically random 32-byte values locally.
   Never commit, transmit in chat, or reuse firmware/API credentials.
-- Workers AI uses a capped global daily allowance and per-IP daily cap.
+- Workers AI uses up to 20 attempts per IP and 100 attempts globally per UTC day, with remaining counts and local reset time shown in Studio. Calls dispatched to AI count even if generation fails; locally denied requests do not. Provider quota and short-term rate limits are reported separately.
   The free plan allowance is shared across account models and workloads;
   keep the account on free and disable AI_ENABLED if the quota is exhausted.
 - Admin review: inspect the exact submitted package and test in browser

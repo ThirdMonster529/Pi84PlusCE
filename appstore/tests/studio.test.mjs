@@ -62,3 +62,34 @@ test("AI accepts structured JSON string and distinguishes provider failures",asy
  const r=await call(env,"studio/ai",{prompt:"rename",current:TEMPLATE});assert.equal(r.status,200);assert.equal((await r.json()).package.name,"Space Courier");
  env.AI.run=async()=>{throw Error("private provider details")};const unavailable=await call(env,"studio/ai",{prompt:"rename",current:TEMPLATE});assert.equal(unavailable.status,503);assert.doesNotMatch(await unavailable.text(),/private provider details/);
 });
+
+test("daily allowance defaults to 20 per network and 100 shared; status is read-only; only dispatched calls consume both counters",async()=>{
+ const {env,db}=fixture();env.AI_ENABLED="true";let calls=0;
+ env.AI={run:async()=>{calls++;return {response:TEMPLATE}}};
+ const status=async(ip="203.0.113.10")=>(await (await call(env,"status",undefined,false,ip)).json()).aiQuota;
+ let q=await status();assert.equal(q.perIpRemaining,20);assert.equal(q.globalRemaining,100);
+ assert.equal(q.remaining,20);assert.match(q.resetAt,/T00:00:00.000Z$/);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM daily_limits").get().n,0);
+ await call(env,"studio/ai",{prompt:""});assert.equal((await status()).perIpRemaining,20);
+ for(let i=0;i<20;i++){const res=await call(env,"studio/ai",{prompt:"test"});assert.equal(res.status,200);const {quota}=await res.json();assert.equal(quota.perIpRemaining,19-i);assert.equal(quota.globalRemaining,99-i);}
+ let denied=await call(env,"studio/ai",{prompt:"another"});assert.equal(denied.status,429);assert.equal((await denied.json()).code,"studio_ip_limit");
+ assert.equal((await status()).globalRemaining,80);
+ for(let i=1;i<=4;i++)for(let j=0;j<20;j++)assert.equal((await call(env,"studio/ai",{prompt:"test"},false,"203.0.113."+(10+i))).status,200);
+ denied=await call(env,"studio/ai",{prompt:"another"},false,"203.0.113.99");assert.equal(denied.status,429);assert.equal((await denied.json()).code,"studio_global_limit");
+ q=await status("203.0.113.99");assert.equal(q.perIpRemaining,20);assert.equal(q.globalRemaining,0);assert.equal(q.remaining,0);
+ assert.equal(calls,100);assert.equal(db.prepare("SELECT SUM(used) n FROM daily_limits WHERE kind='ai'").get().n,200);
+});
+
+test("short-term limit, Cloudflare quota, provider capacity and generic errors are distinct",async()=>{
+ const {env}=fixture();env.AI_ENABLED="true";env.AI={run:async()=>{throw Object.assign(Error("private details"),{code:3036})}};
+ env.WRITE_LIMITER.limit=async()=>({success:false});
+ let r=await call(env,"studio/ai",{prompt:"test"});let x=await r.json();assert.equal(x.code,"edge_rate_limit");assert.equal(x.quota.perIpRemaining,20);
+ env.WRITE_LIMITER.limit=async()=>({success:true});
+ r=await call(env,"studio/ai",{prompt:"test"});x=await r.json();assert.equal(r.status,429);assert.equal(x.code,"cloudflare_quota");assert.equal(x.quota.perIpRemaining,19);assert.doesNotMatch(x.error,/private details/);
+ env.AI.run=async()=>{throw Error("3040: Capacity temporarily exceeded")};
+ r=await call(env,"studio/ai",{prompt:"test"});x=await r.json();assert.equal(r.status,503);assert.equal(x.code,"cloudflare_capacity");
+ env.AI.run=async()=>{throw Object.assign(Error("rate limited"),{status:429})};
+ r=await call(env,"studio/ai",{prompt:"test"});assert.equal((await r.json()).code,"cloudflare_rate_limit");
+ env.AI.run=async()=>{throw Error("private details")};
+ r=await call(env,"studio/ai",{prompt:"test"});assert.equal((await r.json()).code,"cloudflare_unavailable");
+});

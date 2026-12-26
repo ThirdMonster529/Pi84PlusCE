@@ -18,8 +18,8 @@ binding = "AI"
 
 [vars]
 AI_ENABLED = "true"
-AI_PER_IP = "3"
-AI_DAILY = "25"
+AI_PER_IP = "20"
+AI_DAILY = "100"
 
 [[ratelimits]]
 name = "WRITE_LIMITER"
