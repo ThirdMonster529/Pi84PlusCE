@@ -1,6 +1,7 @@
 name = "pi84-community-store"
 main = "worker.mjs"
 compatibility_date = "2026-12-25"
+preview_urls = false
 [assets]
 directory = "./public"
 binding = "ASSETS"
@@ -10,3 +11,19 @@ binding = "DB"
 database_name = "pi84-community-catalog"
 database_id = "REPLACE_WITH_SEPARATE_D1_ID"
 migrations_dir = "migrations"
+
+[ai]
+binding = "AI"
+
+[vars]
+AI_ENABLED = "false"
+AI_PER_IP = "3"
+AI_DAILY = "25"
+
+[[ratelimits]]
+name = "WRITE_LIMITER"
+namespace_id = "1061"
+simple = { limit = 10, period = 60 }
+
+[triggers]
+crons = ["17 3 * * *"]
