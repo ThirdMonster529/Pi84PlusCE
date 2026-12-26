@@ -1,6 +1,6 @@
 const ID=/^[a-z][a-z0-9-]{1,31}$/;
 export function valid(p){
-  if(!p||typeof p!=="object"||Array.isArray(p)||Object.keys(p).sort().join(",")!=="author,board,description,icon,id,name,sdk,version"||typeof p.id!=="string"||!ID.test(p.id)||p.sdk!==1||!Number.isInteger(p.version)||p.version<1||p.version>65535)throw Error("Invalid package");
+  if(!p||typeof p!=="object"||Array.isArray(p)||Object.keys(p).sort().join(",")!=="author,board,description,icon,id,name,sdk,version"||typeof p.id!=="string"||!ID.test(p.id)||p.id.startsWith("official-")||p.id.startsWith("dev-")||p.sdk!==1||!Number.isInteger(p.version)||p.version<1||p.version>65535)throw Error("Invalid package");
   for(const [key,max] of [["name",40],["description",78],["author",32]])if(typeof p[key]!=="string"||p[key].length<1||p[key].length>max||/[^ -~]/.test(p[key]))throw Error("Invalid label");
   if(!Array.isArray(p.icon)||p.icon.length!==8||p.icon.some(r=>typeof r!=="string"||!/^[0-7]{8}$/.test(r))||!Array.isArray(p.board)||p.board.length!==8||p.board.some(r=>typeof r!=="string"||!/^[#.SG*]{10}$/.test(r)))throw Error("Invalid grid");
   const grid=p.board.join("");if([...grid].filter(x=>x==="S").length!==1||[...grid].filter(x=>x==="G").length!==1||[...grid].filter(x=>x==="*").length>12)throw Error("Invalid objectives");

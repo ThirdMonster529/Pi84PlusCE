@@ -14,7 +14,7 @@ def panel(session,frame,cancel):
     if len(query)>100:raise ValueError("Search too long.")
     req=frame.request
     rows=[];more=False
-    if kind in (community.STORE,community.MY_APPS,community.STORAGE,community.POPULAR,community.RATED,community.NEWEST):
+    if kind in (community.STORE,community.MY_APPS,community.STORAGE,community.POPULAR,community.RATED,community.NEWEST,community.STORAGE_SUMMARY,community.BLUETOOTH,community.VERIFIED,community.UPDATES):
         community.panel(session,frame,cancel,kind,page);return
     if kind==WIFI:
         all_rows=session.network.wifi_info(scan=page==0)
@@ -61,7 +61,7 @@ def action(session,frame,cancel):
     raw=frame.payload
     if not raw:raise ValueError("Invalid panel action.")
     kind,data=raw[0],raw[1:]
-    if kind in (community.DETAIL,community.INSTALL,community.RUN,community.REMOVE,community.MOVE):
+    if kind in (community.DETAIL,community.INSTALL,community.RUN,community.REMOVE,community.MOVE,community.SELECT,community.INPUT,community.REMOVE_DATA,community.UPDATE_ALL):
         community.action(session,frame,cancel,kind,data);return False
     if kind in (CONNECT,FAVORITE_GET,FAVORITE_DELETE):
         if len(data)!=4:raise ValueError("Invalid row ID.")

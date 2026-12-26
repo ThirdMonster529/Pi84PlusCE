@@ -23,8 +23,24 @@ def main():
     parser.add_argument("--self-test", action="store_true", help="Validate runtime and bundled calculator files without networking")
     parser.add_argument("--print-setup", action="store_true", help="Show local setup Wi-Fi credentials and exit")
     parser.add_argument("--update-status", action="store_true", help="Show last calculator update and running version")
+    parser.add_argument("--dev-install",type=Path,help="Approve a locally signed SDK 2 test package")
+    parser.add_argument("--configure-app",choices=("email","home","chess"),help="Configure a first-party app locally")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if args.dev_install or args.configure_app:
+        from . import app_admin
+        from .power_storage import require_persistent
+        if os.geteuid()!=0:parser.error("Run local app administration with sudo")
+        require_persistent()
+        # Never use a user-supplied configuration path to write privileged app state.
+        if Path(args.config)!=Path("/var/lib/pi84/config.json"):parser.error("Use official Pi84 state directory")
+        try:
+            if args.dev_install:
+                identity=app_admin.dev_install(Path(args.config).parent,args.dev_install)
+                print("Installed in My Apps: "+identity if identity else "Cancelled")
+            else:app_admin.configure(Path(args.config).parent,args.configure_app)
+        except (ValueError,OSError,TypeError,KeyError) as e:parser.error(str(e))
+        return
     if args.self_test:
         from . import __version__
         from .release_format import ti_payload,version_number

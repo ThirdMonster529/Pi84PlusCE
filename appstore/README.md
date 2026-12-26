@@ -1,7 +1,6 @@
 # Pi84 community store and Developer Studio
 
-The browser studio creates declarative SDK v1 tile games, not executable
-Python or native calculator programs. The preview uses the same board rules.
+The browser studio creates SDK 1 tile games and SDK 2 declarative interactive apps, not executable Python or native calculator programs. SDK 2 browser preview simulates local page/data logic; it does not simulate live phone or network services.
 Drafts are saved locally in the browser; exported files are not automatically
 published. The AI receives the SDK rules and supplied draft, not Pi credentials.
 
@@ -54,7 +53,7 @@ publishing and issue a signed firmware update with a new pinned public key.
 
 ## Cloudflare deployment and advanced setup
 
-- Use the separate D1 database pi84-community-catalog. Apply both SQL files
+- Use the separate D1 database pi84-community-catalog. Apply all three SQL files
   in migrations in order, once (they are idempotent). Do not use the old
   order database. The committed wrangler.toml references this deployment;
   wrangler.toml.example is for other owners.
@@ -78,7 +77,7 @@ publishing and issue a signed firmware update with a new pinned public key.
   Paste the detached signature into the admin review entry; do not reformat
   the JSON after signing. Revoke/reject suspect submissions; do not
   automatically publish AI-generated content.
-- Pi84 0.6.2 defaults to the official live catalog. Its authenticated firmware pins the official community public key so users do not need to install it manually. To override the catalog, configure root-owned mode-0600
+- Pi84 0.6.2 and 0.7.0 default to the official live catalog. Its authenticated firmware pins the official community public key so users do not need to install it manually. To override the catalog, configure root-owned mode-0600
   /var/lib/pi84/community-catalog.json as
   `{"url":"https://YOUR-CATALOG-ORIGIN"}`. Install the separate public PEM at
   /var/lib/pi84/community-public.pem owned by root, mode 0644. Set `{"url":null}` to opt out of online catalog requests and download stats. No third-party
@@ -92,3 +91,37 @@ publishing and issue a signed firmware update with a new pinned public key.
 No downgrade of the firmware updater's trust, signed manifest or program
 size checks is needed. Test the new calculator build on physical hardware
 before broad distribution.
+
+
+## SDK 2 developer and review workflow
+
+Choose SDK 2 in Developer Studio. The schema is in public/sdk2.mjs and pi/pi84/sdk2.py. Pages (up to 64) have a title, body and up to five labeled actions. Actions: page, asset, save/load (private-data), weather, wikipedia. Requests to weather and Wikipedia go to fixed HTTPS providers and require explicit app permissions. There is no generic internet/LAN/Bluetooth/camera API, raw command or arbitrary executable runtime in this revision. App-provided labels use ASCII; assets are plain text. The browser simulates local actions only.
+
+- A signed SDK 2 package has a default 5,000,000-byte allocation (MB, not MiB); the owner may approve a larger allocation up to 10,000,000 bytes in this version. Explain the request before submitting. The owner signs the exact canonical JSON with `--approve-large` instead of `--approve`, and checks the large allocation confirmation in the Owner dialog. The approval is part of the signed package. The Pi verifies the signature, version, exact size and SHA-256 and rechecks disk availability before atomic installation.
+- D1 stores large packages in 500,000-character chunks, rather than a single row. SDK 2 catalog responses contain only metadata, size, hash and detached signature. Package bytes are verified before installing. The review queue has a separate 50 MB pending-storage guard. SDK 1 endpoints remain usable for older calculators.
+- Updates require increasing version and same publisher; the App Store owner's review must establish developer authorship because publisher names are self-declared. Individual updates display permissions; update-all skips new permissions. App data is separate (256 KB per SDK 2 app), scoped to publisher and local installation identity. Keep/cull data independently on uninstall. The free-space guard reserves 500 MB across Pi84 app writes, not across unrelated Linux processes.
+- For local testing create a local developer key in Studio, download it, and use Sign local test package with that key. Keep private keys offline; the local developer key never leaves the browser except for a local key file download. Copy the signed envelope to your own Pi using SCP. The SSH user needs to create the inbox first:
+
+```sh
+ssh pi@pi.local
+mkdir -p ~/pi84-dev/inbox
+exit
+scp my-notes-v1.pi84dev.json pi@pi.local:~/pi84-dev/inbox/
+ssh pi@pi.local
+cd /opt/pi84-current
+sudo python3 -m pi84 --dev-install /home/pi/pi84-dev/inbox/my-notes-v1.pi84dev.json
+```
+
+Read the permissions and key fingerprint, then type INSTALL. Reuse the same local key and increment version for updates; developer packages are isolated from the community catalog and official apps. Local app keys cannot authenticate OTA firmware or App Store publications. Delete a developer app from My Apps or remove its data with DEL twice in the confirmation.
+
+First-party apps are trusted code already in the signed Pi runtime; their optional functionality is not expressible in downloaded packages, even owner-signed community packages. They are shown separately as verified firmware apps. They cannot be updated independently of firmware in this revision. See docs/V070.md for features and setup.
+
+### Deploy candidate on existing Cloudflare Worker
+
+From the tested source, authenticated as the existing Cloudflare account:
+```sh
+cd appstore
+npx wrangler d1 migrations apply pi84-community-catalog --remote
+npx wrangler deploy
+```
+Do not rotate existing keys or overwrite secrets. Test catalog, SDK 1 downloads, SDK 2 review/sign/publish and quota on a staging deployment or test ID before public release.

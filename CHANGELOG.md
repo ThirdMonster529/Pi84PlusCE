@@ -1,3 +1,11 @@
+## 0.7.0 — SDK 2 and App Store platform (candidate)
+
+- Bounded declarative pages, buttons, user input, text assets, private data and fixed public service brokers; SDK 1 games remain supported.
+- Standard 5 MB package allowance, explicit owner approval up to 10 MB, 500 MB free-space guard and no fixed installed-app count.
+- Local developer signing, isolated state directories, signed downloads and in-place update with retained app data.
+- Firmware-owned official app handlers, Bluetooth paired-phone selection, storage breakdown, update list and browser SDK 2 preview.
+- Existing OTA signing and rollback policy unchanged. Hardware/service tests remain required.
+
 ## 0.6.2 — Community App Trust Hotfix
 
 - Pin the official community app public key in the signed runtime; no manual key setup is required for the official catalog.

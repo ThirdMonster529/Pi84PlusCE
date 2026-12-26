@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {createPrivateKey,createPublicKey,generateKeyPairSync,randomBytes,sign,verify} from "node:crypto";
 import {canonical} from "../public/sdk.mjs";
+import {canonical2,DEFAULT_BYTES,MAX_BYTES} from "../public/sdk2.mjs";
 
 const root=process.env.PI84_OWNER_DIR || path.join(os.homedir(),".pi84-community-owner");
 const privatePath=path.join(root,"community-private.pem");
@@ -36,11 +37,12 @@ function init(){
   console.error("Back up this folder privately. Never share its private key or token.");
   console.log(publicInfo(publicKey)); // Only the public key is printed.
 }
-function signPackage(file){
+function signPackage(file,large=false){
   const info=fs.statSync(file);
-  if(!info.isFile()||info.size<1||info.size>8192)throw Error("Invalid review file size");
+  if(!info.isFile()||info.size<1||info.size>MAX_BYTES)throw Error("Invalid review file size");
   const raw=fs.readFileSync(file), p=JSON.parse(raw.toString("utf8"));
-  if(!raw.equals(Buffer.from(canonical(p),"utf8")))throw Error("Review file is not the exact canonical package; re-export it");
+  if(!raw.equals(Buffer.from(p.sdk===2?canonical2(p):canonical(p),"utf8")))throw Error("Review file is not the exact canonical package; re-export it");
+  if(p.sdk===2&&p.allocation>DEFAULT_BYTES&&!large)throw Error("For requested allocation above 5 MB, use --approve-large after review");
   if(["star-courier","crystal-maze"].includes(p.id))throw Error("Built-in ID is reserved");
   const privateKey=createPrivateKey(privateFile(privatePath));
   const pub=publicKey();
@@ -54,6 +56,6 @@ try{
   if(command==="init"&&args.length===0)init();
   else if(command==="public"&&args.length===0)console.log(publicInfo(publicKey()));
   else if(command==="admin-token"&&args.length===0)process.stdout.write(privateFile(tokenPath));
-  else if(command==="sign"&&args.length===2&&args[1]==="--approve")signPackage(args[0]);
+  else if(command==="sign"&&args.length===2&&["--approve","--approve-large"].includes(args[1]))signPackage(args[0],args[1]==="--approve-large");
   else throw Error("Usage: node appstore/tools/owner.mjs init | public | admin-token | sign <review.json> --approve");
 }catch(e){console.error(e.message);process.exitCode=1}

@@ -32,7 +32,7 @@ class MenuNavigation(unittest.TestCase):
                          "int ssh(void){return MENU_SSH;}\n")
             subprocess.run(["cc","-shared","-fPIC","-Wall","-Wextra","-Werror",str(c),"-o",str(so)],check=True)
             lib=ctypes.CDLL(str(so))
-            for g,n in enumerate((2,2,2,3,1,1,3,4,9,8)):
+            for g,n in enumerate((3,2,2,4,1,1,3,4,9,8)):
                 self.assertEqual(lib.count(g),n)
                 actions=[lib.action(g,i) for i in range(n)]
                 self.assertEqual(len(set(actions)),n)

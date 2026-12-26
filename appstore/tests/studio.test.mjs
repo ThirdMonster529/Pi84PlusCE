@@ -6,7 +6,7 @@ import worker from "../worker.mjs";
 import {TEMPLATE,canonical,valid} from "../public/sdk.mjs";
 function fixture(){
  const db=new DatabaseSync(":memory:");
- for(const name of ["0001_catalog.sql","0002_studio.sql"])db.exec(fs.readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8"));
+ for(const name of ["0001_catalog.sql","0002_studio.sql","0003_sdk2.sql"])db.exec(fs.readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8"));
  const DB={prepare(sql){const statement=db.prepare(sql);const wrapped=(args=[])=>({bind(...args){return wrapped(args)},first:async()=>statement.get(...args)||null,all:async()=>({results:statement.all(...args)}),run:async()=>({meta:{changes:statement.run(...args).changes}})});return wrapped()}};
  return {db,env:{DB,DEVICE_SALT:"test-salt",ADMIN_TOKEN:"test-admin",WRITE_LIMITER:{limit:async()=>({success:true})}}};
 }

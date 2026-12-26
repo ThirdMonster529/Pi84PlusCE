@@ -15,7 +15,7 @@ if ! command -v apt-get >/dev/null; then echo "Use Raspberry Pi OS Bookworm or T
 python3 -E -B bootstrap/power_storage.py --maintenance
 echo "IMPORTANT: keep Pi and calculator powered throughout installation or updates."
 apt-get update
-apt-get install -y --no-install-recommends python3-serial python3-requests python3-pil network-manager dnsmasq-base ca-certificates openssl
+apt-get install -y --no-install-recommends python3-serial python3-requests python3-pil bluez bluez-obexd python3-dbus python3-gi dbus network-manager dnsmasq-base ca-certificates openssl
 if { ! command -v rpicam-still >/dev/null && ! command -v libcamera-still >/dev/null; } || { ! command -v rpicam-vid >/dev/null && ! command -v libcamera-vid >/dev/null; }; then
   if apt-cache show rpicam-apps-lite >/dev/null 2>&1; then
     apt-get install -y --no-install-recommends rpicam-apps-lite
