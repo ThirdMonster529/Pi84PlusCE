@@ -54,6 +54,35 @@ class StoreTests(unittest.TestCase):
             with patch.object(c,"fetch_bytes",side_effect=OSError("offline")):
                 with self.assertRaises(OSError):store.download(item)
             self.assertFalse(store.installed())
+    def test_official_public_key_matches_deployed_worker(self):
+        import tomllib
+        repo=Path(__file__).resolve().parents[1]
+        config=tomllib.loads((repo/"appstore"/"wrangler.toml").read_text())
+        self.assertEqual(c.OFFICIAL_COMMUNITY_KEY,config["vars"]["APP_PUBLIC_KEY_BASE64"])
+        self.assertEqual(len(base64.b64decode(c.OFFICIAL_COMMUNITY_KEY,validate=True)),32)
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/"community-catalog.json").write_text(json.dumps({"url":c.DEFAULT_CATALOG}))
+            self.assertIn(b"BEGIN PUBLIC KEY",c.verification_key(root))
+    def test_real_signed_alien_escape_with_builtin_key(self):
+        # Exact public catalog bytes and owner's detached signature (Dec 26).
+        raw=b'{"author":"Pi84","board":["##########","#S..*..*.#","#.####.#.#","#..#..#..#","#.##.#.*.#","#*..#..*.#","#..#..G..#","##########"],"description":"Escape the alien ship by collecting 5 energy crystals before reaching the exit","icon":["00000000","00111000","00111000","00000000","00000000","00111000","00111000","00000000"],"id":"alien-escape","name":"Alien Escape","sdk":1,"version":1}'
+        signature="D5OdnmSkkB2KCuVwP5qmbYvK/a/1VUGXMrXK/sA+L22gXd4WdHb+AlS9cJ26ECQR+1otemYIG78u4DCgynCbBQ=="
+        item=c.decode(raw)
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/"community-catalog.json").write_text(json.dumps({"url":c.DEFAULT_CATALOG}))
+            self.assertFalse((root/"community-public.pem").exists())
+            key=c.verification_key(root)
+            self.assertEqual(c.verify_community(raw,base64.b64decode(signature),key),item)
+            store=c.Store(root)
+            row={"package":item,"raw":raw.decode(),"signature":signature}
+            with patch.object(c,"remote_catalog",return_value=[row]):store.refresh(force=True)
+            self.assertEqual(store.catalog["alien-escape"],item)
+            headers={"X-Pi84-SHA256":hashlib.sha256(raw).hexdigest(),"X-Pi84-Signature":signature}
+            with patch.object(c,"fetch_bytes",return_value=(raw,headers)):
+                self.assertEqual(store.download(item),(item,True))
+            with self.assertRaises(ValueError):
+                c.verify_community(raw.replace(b"Alien Escape",b"Alien Attack"),base64.b64decode(signature),key)
     def test_official_key_only_for_official_origin_and_strict_type(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);priv=root/"priv.pem";pub=root/"pub.pem"

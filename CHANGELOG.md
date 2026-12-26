@@ -1,3 +1,13 @@
+## 0.6.2 — Community App Trust Hotfix
+
+- Pin the official community app public key in the signed runtime; no manual key setup is required for the official catalog.
+- Verify the real signed Alien Escape package in offline regression tests; preserve independent firmware signing and recovery.
+
+## 0.6.1 — Community Store and Developer Studio
+
+- Live Cloudflare catalog, real package transfer progress, developer studio and restricted SDK 1 games.
+- Separate community signatures and owner review.
+
 ## 0.6.0 — development candidate (not published)
 
 - Single-program calculator installation with independent PI84 launcher and P84UPD recovery, exact-version restore/reinstall from retained Pi firmware, and 60,000-byte bounded OTA.

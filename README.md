@@ -1,6 +1,6 @@
-# Pi84 v0.6.0 — Platform Update (development candidate)
+# Pi84 — AI assistant and community apps for TI-84 Plus CE
 
-**Development branch only — do not publish or install the old bundled binaries.** The single-program recovery prototype, 60,000-byte OTA receiver, community grid-game SDK, and App Store are implemented. The latest tested unsigned firmware is linked from [v0.6.0 development and migration notes](docs/V060-DEVELOPMENT.md). Hardware validation and live catalog deployment are still required. The following older documentation describes the v0.5.x baseline; where it conflicts, follow the development migration notes.
+Pi84 0.6.2 is the community app trust hotfix. The signed Pi runtime pins the official App Store public key; the firmware update signature remains independent. See the [release summary](docs/RELEASE-SUMMARY.md), [App Store and Developer Studio](appstore/README.md), and [official signed releases](https://github.com/ThirdMonster529/Pi84PlusCE/releases). Use released, verified packages rather than old bundled development binaries. Hardware-specific validation remains important; the development migration notes at [docs/V060-DEVELOPMENT.md](docs/V060-DEVELOPMENT.md) describe the single-program recovery transition.
 
 ## TI-84 Plus CE AI chat
 

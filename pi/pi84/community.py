@@ -21,9 +21,9 @@ from .durability import replace_synced
 from . import protocol as p
 
 DEFAULT_CATALOG = "https://pi84-community-store.thirdmonster141.workers.dev"
-# Set to the owner's separately generated raw public key before official
-# community releases. An empty value deliberately permits only built-in demos.
-OFFICIAL_COMMUNITY_KEY = ""
+# Owner-supplied raw Ed25519 public key, pinned by the signed firmware.
+# Separate from the official OTA firmware signing key.
+OFFICIAL_COMMUNITY_KEY = "vfOjioE0JGOjUF52r9QkA9hRlGHRz/wT2IbCvn5Rs9M="
 ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 MAX_PACKAGE = 8192
 MAX_APPS = 64
