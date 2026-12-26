@@ -18,7 +18,7 @@ import subprocess
 from collections import deque
 from pathlib import Path
 from .durability import replace_synced
-from . import protocol as p
+from . import protocol as p, sdk2, official_apps, app_broker
 
 DEFAULT_CATALOG = "https://pi84-community-store.thirdmonster141.workers.dev"
 # Owner-supplied raw Ed25519 public key, pinned by the signed firmware.
@@ -26,8 +26,7 @@ DEFAULT_CATALOG = "https://pi84-community-store.thirdmonster141.workers.dev"
 OFFICIAL_COMMUNITY_KEY = "vfOjioE0JGOjUF52r9QkA9hRlGHRz/wT2IbCvn5Rs9M="
 ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 MAX_PACKAGE = 8192
-MAX_APPS = 64
-APP_BUDGET = 1024 * 1024
+MAX_CATALOG_PAGE = 64
 ID = re.compile(r"[a-z][a-z0-9-]{1,31}")
 CATALOG = (
     {"id":"star-courier","name":"Star Courier","version":1,"description":"Collect all stars and reach the launch pad.","author":"Pi84","sdk":1,
@@ -41,7 +40,7 @@ CATALOG = (
 def validate(package):
     if type(package) is not dict or set(package)!={"id","name","version","description","author","sdk","icon","board"}:
         raise ValueError("Unsupported app manifest")
-    if not isinstance(package["id"],str) or not ID.fullmatch(package["id"]):
+    if not isinstance(package["id"],str) or not ID.fullmatch(package["id"]) or package["id"].startswith(("official-","dev-")):
         raise ValueError("Invalid app ID")
     if type(package["version"]) is not int or not 1<=package["version"]<=65535 or type(package["sdk"]) is not int or package["sdk"]!=1:
         raise ValueError("Unsupported app version or SDK")
@@ -87,6 +86,10 @@ def decode(raw):
 def verify_community(raw,signature,key):
     """Verify exact bytes against a public Ed25519 key, never a private/other key."""
     package=decode(raw)
+    verify_signature(raw,signature,key)
+    return package
+
+def verify_signature(raw,signature,key):
     if len(signature)!=64:
         raise ValueError("Community signature unavailable")
     pem=config_file(key,4096) if isinstance(key,Path) else key
@@ -103,7 +106,7 @@ def verify_community(raw,signature,key):
                               "-rawin","-in",str(path/"app"),"-sigfile",str(path/"sig")],
                              timeout=5,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         if check.returncode:raise ValueError("Invalid community signature")
-    return package
+    return True
 
 def config_file(path, maximum):
     st=path.lstat()
@@ -150,9 +153,9 @@ def fetch_bytes(url, maximum, phase, progress=noop, cancel=None):
         if total<0 or total>maximum:raise ValueError("App response too large")
         if response.headers.get("Content-Encoding","identity")!="identity":total=0
         progress(phase,0,total,0)
-        for chunk in response.iter_content(1024):
+        for chunk in response.iter_content(16384):
             if cancel and cancel.is_set():raise ValueError("Cancelled")
-            if time.monotonic()-start>15:raise ValueError("App download timed out")
+            if time.monotonic()-start>(45 if maximum>512*1024 else 15):raise ValueError("App download timed out")
             raw.extend(chunk)
             if len(raw)>maximum or total and len(raw)>total:raise ValueError("App response too large")
             rate=min(2**32-1,int(len(raw)/max(.001,time.monotonic()-start)))
@@ -169,7 +172,7 @@ def remote_catalog(folder,progress=noop,cancel=None):
     raw,_=fetch_bytes(origin+"/api/catalog",512*1024,CATALOG_RECEIVE,progress,cancel)
     progress(CATALOG_VERIFY)
     rows=json.loads(raw)
-    if type(rows) is not list or len(rows)>MAX_APPS:raise ValueError("Invalid catalog rows")
+    if type(rows) is not list or len(rows)>MAX_CATALOG_PAGE:raise ValueError("Invalid catalog rows")
     return rows
 
 
@@ -183,6 +186,9 @@ class Store:
         self.remote={}
         self.refreshed=0
         self.folder_parent=Path(folder)
+        self.v2=sdk2.Repository(self.folder_parent)
+        self.v2_remote={}
+        self.official_file=self.folder_parent/"official-apps.json"
 
     def refresh(self,progress=noop,cancel=None,force=False):
         # Local previews remain available when disconnected. Never downgrade
@@ -215,9 +221,78 @@ class Store:
                     stats[identifier]=(max(0,min(2**31-1,int(downloads))),max(0,min(2**31-1,int(ratings))),max(0,min(5,float(rating or 0))),max(0,int(row.get("published_at",0))))
                 except (KeyError,ValueError,TypeError,OSError,subprocess.SubprocessError):continue
             self.catalog=checked;self.stats=stats;self.remote=remote
+
         except Exception:
             # Local state is usable even if a configured online service fails.
             progress(CACHED);return
+
+    def refresh_v2(self,progress=noop,cancel=None):
+        origin=endpoint(self.folder_parent)
+        if not origin:return
+        try:
+            checked={};stats={};after=""
+            # Bounded catalog browsing, not an installed-app limit.
+            for _ in range(16):
+                from urllib.parse import urlencode
+                raw,_=fetch_bytes(origin+"/api/v2/catalog?"+urlencode({"after":after}),256*1024,CATALOG_RECEIVE,progress,cancel)
+                rows=json.loads(raw)
+                if type(rows) is not list or len(rows)>64:raise ValueError("Invalid SDK 2 catalog")
+                for row in rows:
+                    item=sdk2.validate_summary(row["package"])
+                    if item["id"] in self.catalog:continue
+                    if type(row["size"]) is not int or not 0<row["size"]<=item["allocation"] or not re.fullmatch("[a-f0-9]{64}",row["sha256"]):continue
+                    sig=base64.b64decode(row["signature"],validate=True)
+                    if len(sig)!=64:continue
+                    checked[item["id"]]={**item,"source":"community","size":row["size"],"sha256":row["sha256"],"signature":row["signature"]}
+                    stats[item["id"]]=(int(row.get("downloads") or 0),int(row.get("ratings") or 0),float(row.get("rating") or 0),int(row.get("published_at") or 0))
+                if len(rows)<64:break
+                next_id=rows[-1]["package"]["id"]
+                if next_id<=after:raise ValueError("Catalog pagination")
+                after=next_id
+            self.v2_remote=checked;self.stats.update(stats)
+        except Exception:progress(CACHED)
+
+    def official_installed(self):
+        try:
+            raw=sdk2.read_private(self.official_file,4096)
+            ids=json.loads(raw)
+            if type(ids) is not list:raise ValueError("Invalid official list")
+            return {r["id"]:r for r in official_apps.ITEMS if r["id"] in ids}
+        except FileNotFoundError:return {}
+
+    def set_official(self,item,install):
+        if item not in official_apps.ITEMS:raise ValueError("Unknown official app")
+        with sdk2.storage_lock(self.folder_parent):
+            ids=set(self.official_installed())
+            if install:ids.add(item["id"])
+            else:ids.discard(item["id"])
+            sdk2.atomic(self.official_file,json.dumps(sorted(ids)).encode())
+
+    def all_installed(self):
+        return {**self.installed(),**self.v2.list(),**self.official_installed()}
+
+    def all_catalog(self):
+        return {**self.catalog,**self.v2_remote,**{r["id"]:r for r in official_apps.ITEMS}}
+
+    def install_v2(self,item,progress=noop,cancel=None):
+        if item.get("source")=="official":
+            progress(LOCAL);self.set_official(item,True);return False
+        chosen=self.v2_remote.get(item["id"])
+        if not chosen or chosen!=item:raise ValueError("App changed; refresh catalog")
+        origin=endpoint(self.folder_parent)
+        sdk2.reserve(self.folder_parent,item["size"]+4096)
+        progress(PACKAGE_CONNECT)
+        raw,headers=fetch_bytes(origin+"/api/v2/apps/"+item["id"]+"/package?version="+str(item["version"]),item["size"],PACKAGE_RECEIVE,progress,cancel)
+        progress(PACKAGE_VERIFY,len(raw),len(raw),0)
+        sha=hashlib.sha256(raw).hexdigest()
+        if len(raw)!=item["size"] or sha!=item["sha256"] or headers.get("X-Pi84-SHA256")!=sha or headers.get("X-Pi84-Signature")!=item["signature"]:raise ValueError("App download integrity mismatch")
+        package=sdk2.loads(raw)
+        if sdk2.summary(package)!={k:item[k] for k in sdk2.SUMMARY_KEYS}:raise ValueError("App metadata changed")
+        if cancel and cancel.is_set():return False
+        if item["id"] in self.installed():raise ValueError("Remove the legacy app before installing SDK 2")
+        progress(INSTALL_DISK)
+        self.v2.install(raw,base64.b64decode(item["signature"],validate=True),allow_permissions=True)
+        return True
 
     def download(self,item,progress=noop,cancel=None):
         """A new HTTPS request, never install unverified or substituted remote bytes."""
@@ -258,7 +333,7 @@ class Store:
                 with os.fdopen(fd,"w") as f:f.write(secrets.token_hex(24));f.flush();os.fsync(f.fileno())
             token=config_file(path,128).decode("ascii")
             import requests
-            with requests.post(origin+"/api/apps/"+item["id"]+"/download",
+            with requests.post(origin+("/api/v2/apps/" if item.get("sdk")==2 else "/api/apps/")+item["id"]+"/download",
                                json={"device":token},timeout=(2,3),allow_redirects=False) as response:
                 pass
         except Exception:return
@@ -276,23 +351,21 @@ class Store:
 
     def install(self, item):
         raw=encode(item)
-        before=self.installed()
-        used=sum(len(encode(v)) for v in before.values())-len(encode(before[item["id"]])) if item["id"] in before else sum(len(encode(v)) for v in before.values())
-        if (item["id"] not in before and len(before)>=MAX_APPS) or used+len(raw)>APP_BUDGET or shutil.disk_usage(self.folder).free<16*1024*1024+len(raw):
-            raise ValueError("Not enough app storage")
-        if item["id"] in before and before[item["id"]]["version"]>item["version"]:
-            raise ValueError("App downgrade not allowed")
-        fd,name=tempfile.mkstemp(prefix=".install-",dir=self.folder)
-        try:
-            with os.fdopen(fd,"wb") as out:
-                out.write(raw);out.flush();os.fsync(out.fileno())
-            replace_synced(name,self.folder/(item["id"]+".json"))
-        finally:Path(name).unlink(missing_ok=True)
+        with sdk2.storage_lock(self.folder_parent):
+            sdk2.reserve(self.folder,len(raw))
+            # No fixed install count. Legacy games retain their strict 8 KiB schema.
+            if self.v2._path("community",item["id"]).exists():raise ValueError("App ID already used by SDK 2")
+            path=self.folder/(item["id"]+".json")
+            if path.exists():
+                old=decode(config_file(path,MAX_PACKAGE))
+                if old["version"]>item["version"] or old["version"]==item["version"] and old!=item:raise ValueError("App downgrade or replacement without version increase")
+            sdk2.atomic(path,raw)
 
     def uninstall(self, item):
-        (self.folder/(item["id"]+".json")).unlink(missing_ok=True)
-        from .durability import sync_dir
-        sync_dir(self.folder)
+        with sdk2.storage_lock(self.folder_parent):
+            (self.folder/(item["id"]+".json")).unlink(missing_ok=True)
+            from .durability import sync_dir
+            sync_dir(self.folder)
 
 class Game:
     def __init__(self, package):
@@ -326,8 +399,8 @@ def store_for(session):
         session.community=Store(session.cfg.path.parent)
     return session.community
 
-STORE, MY_APPS, STORAGE, POPULAR, RATED, NEWEST = 9,10,11,14,15,16
-DETAIL, INSTALL, RUN, REMOVE, MOVE = 9,10,11,12,13
+STORE, MY_APPS, STORAGE, POPULAR, RATED, NEWEST, STORAGE_SUMMARY, BLUETOOTH, VERIFIED, UPDATES = 9,10,11,14,15,16,17,18,19,20
+DETAIL, INSTALL, RUN, REMOVE, MOVE, SELECT, INPUT, REMOVE_DATA, UPDATE_ALL = 9,10,11,12,13,14,15,16,17
 
 def progress_for(session,frame,cancel):
     # Older calculators ignore these frames; avoid extra traffic to them.
@@ -341,63 +414,161 @@ def finish_animation(start,cancel,progress,enabled):
         progress(COMPLETE)
         cancel.wait(max(0,1.0-(time.monotonic()-start)))
 
+def modern(session):
+    return bool(getattr(session,"reported_slot",None) and session.reported_slot[1]>=0x700)
+
+def size_of(item):
+    return item.get("size",0) if item.get("sdk")==2 else len(encode(item))
+
+def storage_summary(store):
+    # Disk usage is authoritative. Categorize allocated blocks, not nominal file sizes.
+    def blocks(path):
+        total=0
+        for dirpath,dirs,files in os.walk(path,followlinks=False):
+            for name in files:
+                try:
+                    st=(Path(dirpath)/name).lstat()
+                    if stat.S_ISREG(st.st_mode):total+=st.st_blocks*512
+                except OSError:pass
+        return total
+    disk=shutil.disk_usage(store.folder_parent)
+    apps=blocks(store.folder)+blocks(store.v2.folder)
+    data=blocks(store.v2.data)
+    used=disk.total-disk.free
+    apps=min(apps,used);data=min(data,used-apps)
+    other=used-apps-data
+    return (disk.total,other,apps,data,disk.free)
+
+def render_screen(session,frame,cancel):
+    title,body,buttons,entry=session.app_game.view()
+    session.emit(p.APP_VIEW,frame.request,bytes([2,int(entry)]),cancel)
+    session.emit(p.TOOL_BEGIN,frame.request,struct.pack("<BHB",13,0,0),cancel)
+    for i,label in enumerate(buttons):
+        session.emit(p.TOOL_ROW,frame.request,struct.pack("<II",i,0)+str(label).encode("ascii","replace")[:40],cancel)
+    text=(title+"\n"+body).encode("ascii","replace")[:480]
+    session.emit(p.TOOL_TEXT,frame.request,text,cancel)
+
 def panel(session,frame,cancel,kind,page):
     progress,enabled=progress_for(session,frame,cancel)
     store=store_for(session)
+    session.app_game=None
+    if kind==BLUETOOTH:
+        if not modern(session):raise ValueError("Update calculator first")
+        session.app_game=official_apps.Official({"id":"official-bluetooth","name":"Bluetooth"},store.folder_parent,store.v2)
+        render_screen(session,frame,cancel);return
+    if kind==STORAGE_SUMMARY:
+        if not modern(session):raise ValueError("Update calculator first")
+        progress(STORAGE_SCAN)
+        values=storage_summary(store)
+        # MiB values fit uint32 even on large SD cards.
+        session.emit(p.APP_VIEW,frame.request,bytes([3])+struct.pack("<5I",*(min(2**32-1,v//1048576) for v in values)),cancel)
+        return
     if kind==STORAGE:progress(STORAGE_SCAN)
-    installed=store.installed()
-    is_store=kind in (STORE,POPULAR,RATED,NEWEST)
-    if is_store:store.refresh(progress,cancel,force=page==0 and kind==STORE)
-    rows=list(store.catalog.values()) if is_store else list(installed.values())
+    installed=store.all_installed() if modern(session) else store.installed()
+    is_store=kind in (STORE,POPULAR,RATED,NEWEST,VERIFIED,UPDATES)
+    if is_store:
+        store.refresh(progress,cancel,force=page==0 and kind==STORE)
+        if modern(session) and page==0 and kind!=VERIFIED:store.refresh_v2(progress,cancel)
+    catalog=store.all_catalog() if modern(session) else store.catalog
+    rows=list(catalog.values()) if is_store else list(installed.values())
+    if kind==VERIFIED:rows=[i for i in rows if i.get("source")=="official"]
+    if kind==UPDATES:rows=[i for i in rows if i["id"] in installed and installed[i["id"]]["version"]<i["version"]]
     sort={POPULAR:0,RATED:2,NEWEST:3}
     if kind in sort:rows.sort(key=lambda x:(-store.stats.get(x["id"],(0,0,0,0))[sort[kind]],x["name"]))
-    else:rows.sort(key=(lambda x:-len(encode(x))) if kind==STORAGE else lambda x:x["name"])
+    else:rows.sort(key=(lambda x:-size_of(x)) if kind==STORAGE else lambda x:x["name"])
     session.app_rows={i+1:item for i,item in enumerate(rows)}
     start=page*6
     session.emit(p.TOOL_BEGIN,frame.request,struct.pack("<BHB",kind,page,int(start+6<len(rows))),cancel)
     for i,item in enumerate(rows[start:start+6],start+1):
-        stats=store.stats.get(item["id"],(0,0,0,0))
-        old=installed.get(item["id"])
+        stats=store.stats.get(item["id"],(0,0,0,0));old=installed.get(item["id"])
         state=2 if old and old["version"]<item["version"] else int(old is not None)
-        status=f"{len(encode(item))} B" if kind==STORAGE else f"{stats[0]} DL" if kind==POPULAR else f"{stats[2]:.1f} stars ({stats[1]})" if kind==RATED else ("Update available" if state==2 else "Installed" if state else "Free")
-        session.emit(p.TOOL_ROW,frame.request,struct.pack("<II",i,state)+
-                     (item["name"]+"\n"+status+" | "+item["description"]).encode("ascii")[:118],cancel)
+        if kind==MY_APPS and item["id"] in catalog and catalog[item["id"]]["version"]>item["version"]:
+            state=2;session.app_rows[i]=catalog[item["id"]]
+        status=f"{size_of(item)} B" if kind==STORAGE else f"{stats[0]} DL" if kind==POPULAR else f"{stats[2]:.1f} stars ({stats[1]})" if kind==RATED else ("Update available" if state==2 else "Installed" if state else "Free")
+        if item.get("source")=="official":status="Verified | "+status
+        elif item.get("source")=="developer":status="Local dev | "+status
+        session.emit(p.TOOL_ROW,frame.request,struct.pack("<II",i,state)+(item["name"]+"\n"+status+" | "+item["description"]).encode("ascii")[:118],cancel)
 
 def action(session,frame,cancel,kind,data):
-    store=store_for(session)
-    req=frame.request
+    store=store_for(session);req=frame.request
     progress,enabled=progress_for(session,frame,cancel);started=time.monotonic()
+    if kind in (SELECT,INPUT):
+        game=getattr(session,"app_game",None)
+        if not modern(session) or not isinstance(game,(sdk2.Screen,official_apps.Official)):raise ValueError("No SDK 2 app running")
+        try:
+            if kind==SELECT:
+                if len(data)!=1:raise ValueError("Invalid selection")
+                game.select(data[0])
+            else:game.input(data.decode("ascii"))
+        except ValueError:raise
+        except Exception:raise ValueError("App request failed. Check its setup and connection.") from None
+        render_screen(session,frame,cancel);return
+    if kind==UPDATE_ALL:
+        if data or not modern(session):raise ValueError("Invalid update request")
+        # Only update versions with no new permissions; individual update must
+        # display any changed permission list for explicit confirmation.
+        installed=store.all_installed()
+        n=0
+        for item in getattr(session,"app_rows",{}).values():
+            old=installed.get(item["id"])
+            if cancel.is_set():break
+            if not old or old["version"]>=item["version"] or set(item.get("permissions",[]))-set(old.get("permissions",[])):continue
+            if item.get("sdk")==2:store.install_v2(item,progress,cancel)
+            else:
+                package,_=store.download(item,progress,cancel)
+                if cancel.is_set():break
+                store.install(package)
+            n+=1
+        session.emit(p.TOOL_TEXT,req,f"Updated {n} apps. Review new permissions individually.".encode(),cancel);return
     if kind==MOVE:
-        if len(data)!=1 or not getattr(session,"app_game",None):raise ValueError("No game running")
-        session.app_game.step(data[0]);game=session.app_game
+        game=getattr(session,"app_game",None)
+        if len(data)!=1 or not isinstance(game,Game):raise ValueError("No game running")
+        game.step(data[0])
     else:
         if len(data)!=4:raise ValueError("Invalid app selection")
         item=getattr(session,"app_rows",{}).get(struct.unpack("<I",data)[0])
         if item is None:raise ValueError("Refresh apps")
+        advanced=item.get("sdk")==2
+        if advanced and not modern(session):raise ValueError("Update calculator first")
         if kind==INSTALL:
-            # Only catalog packages, not arbitrary client content.
-            if item["id"] not in store.catalog:raise ValueError("App not in catalog")
-            selected=store.catalog[item["id"]]
+            selected=(store.all_catalog() if modern(session) else store.catalog).get(item["id"])
             if selected!=item:raise ValueError("App changed; refresh catalog")
-            package,downloaded=store.download(selected,progress,cancel)
+            if advanced:
+                downloaded=store.install_v2(item,progress,cancel)
+            else:
+                package,downloaded=store.download(item,progress,cancel)
+                if cancel.is_set():return
+                progress(INSTALL_DISK);store.install(package)
             if cancel.is_set():return
-            progress(INSTALL_DISK)
-            store.install(package)
             finish_animation(started,cancel,progress,enabled)
-            if downloaded and not cancel.is_set():store.record_download(package)
-        elif kind==REMOVE:
+            if downloaded and not cancel.is_set():store.record_download(item)
+        elif kind in (REMOVE,REMOVE_DATA):
             progress(REMOVE_DISK)
-            store.uninstall(item)
+            if advanced:
+                if item.get("source")=="official":
+                    store.set_official(item,False)
+                    if kind==REMOVE_DATA:
+                        with sdk2.storage_lock(store.folder_parent):(store.v2.data/(item["id"]+".json")).unlink(missing_ok=True)
+                else:
+                    row=store.v2.list().get(item["id"])
+                    if row:store.v2.remove(row,keep_data=kind!=REMOVE_DATA)
+            else:store.uninstall(item)
             finish_animation(started,cancel,progress,enabled)
         elif kind==RUN:
-            installed=store.installed()
-            if item["id"] not in installed:raise ValueError("Install the app first")
-            session.app_game=Game(installed[item["id"]]);game=session.app_game
+            installed=store.all_installed() if modern(session) else store.installed()
+            row=installed.get(item["id"])
+            if row is None:raise ValueError("Install the app first")
+            if advanced:
+                if row.get("source")=="official":game=official_apps.Official(row,store.folder_parent,store.v2)
+                else:game=sdk2.Screen(store.v2.load(row),store.v2,row["data_id"],app_broker.query)
+                session.app_game=game;render_screen(session,frame,cancel);return
+            session.app_game=Game(row);game=session.app_game
         elif kind!=DETAIL:raise ValueError("Invalid app operation")
         if kind!=RUN:
-            installed=item["id"] in store.installed()
+            installed=item["id"] in (store.all_installed() if modern(session) else store.installed())
             session.emit(p.APP_VIEW,req,bytes([0,8,8,*[int(c) for c in "".join(item["icon"])]]),cancel)
-            session.emit(p.TOOL_TEXT,req,(item["name"]+"\n"+item["description"]+"\nBy "+item["author"]+f" | v{item['version']} | {len(encode(item))} B\nPermissions: none\n"+("Installed" if installed else "Not installed")).encode("ascii"),cancel)
+            perms=", ".join(item.get("permissions",[])) or "none"
+            session.emit(p.TOOL_TEXT,req,(item["name"]+"\n"+item["description"]+"\nBy "+item["author"]+f" | v{item['version']} | {size_of(item)} B\nPermissions: "+perms+"\n"+("Installed" if installed else "Not installed")).encode("ascii"),cancel)
             return
     session.emit(p.APP_VIEW,req,game.frame(),cancel)
     session.emit(p.TOOL_TEXT,req,game.status().encode("ascii"),cancel)

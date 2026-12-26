@@ -80,20 +80,22 @@ static uint8_t anim_frame;
 static uint8_t display_row, power_choice, power_confirm;
 static bool system_capable, power_capable, system_loaded, tools_capable, custom_vision;
 static char provider_label[96]="Custom";
-enum {TK_WIFI,TK_SAVED_WIFI,TK_FAVORITES,TK_SEARCH,TK_GALLERY,TK_DASHBOARD,TK_PROVIDERS,TK_INSTRUCTIONS,TK_ROLLBACK,TK_STORE,TK_MY_APPS,TK_STORAGE,TK_APP_DETAIL,TK_GAME,TK_POPULAR,TK_RATED,TK_NEWEST};
-enum {TA_CONNECT=1,TA_FAV_GET,TA_FAV_SAVE,TA_FAV_DELETE,TA_PHOTO,TA_PROVIDER,TA_INSTRUCTIONS,TA_DASHBOARD_CLOSE,TA_APP_DETAIL,TA_APP_INSTALL,TA_APP_RUN,TA_APP_REMOVE,TA_APP_MOVE};
-enum {TE_NONE,TE_SEARCH,TE_FAVORITE,TE_INSTRUCTIONS,TE_THEME_NAME,TE_TERMINAL};
+enum {TK_WIFI,TK_SAVED_WIFI,TK_FAVORITES,TK_SEARCH,TK_GALLERY,TK_DASHBOARD,TK_PROVIDERS,TK_INSTRUCTIONS,TK_ROLLBACK,TK_STORE,TK_MY_APPS,TK_STORAGE,TK_APP_DETAIL,TK_GAME,TK_POPULAR,TK_RATED,TK_NEWEST,TK_STORAGE_SUMMARY,TK_BLUETOOTH,TK_VERIFIED,TK_UPDATES};
+enum {TA_CONNECT=1,TA_FAV_GET,TA_FAV_SAVE,TA_FAV_DELETE,TA_PHOTO,TA_PROVIDER,TA_INSTRUCTIONS,TA_DASHBOARD_CLOSE,TA_APP_DETAIL,TA_APP_INSTALL,TA_APP_RUN,TA_APP_REMOVE,TA_APP_MOVE,TA_APP_SELECT,TA_APP_INPUT,TA_APP_REMOVE_DATA,TA_APP_UPDATE_ALL};
+enum {TE_NONE,TE_SEARCH,TE_FAVORITE,TE_INSTRUCTIONS,TE_THEME_NAME,TE_TERMINAL,TE_APP};
 static uint8_t tool_kind,tool_selection,tool_count,tool_edit,tool_pending,tool_confirm;
 static bool tool_more, gallery_preview,rollback_request;
 static uint16_t tool_page;
 static char tool_text[481],tool_query[101];
 static struct {uint32_t id,aux; char title[41],desc[79];} tool_rows[6];
 static uint8_t app_view[80],app_origin,app_installed;
-static bool app_valid;
+static bool app_valid,app_entry;
+static uint8_t app_mode;
+static uint32_t storage_mib[5];
 static uint8_t app_phase=255;
 static uint32_t app_done,app_total,app_rate;
 static uint32_t app_id;
-static const char *const tool_names[]={"Nearby Wi-Fi","Saved Wi-Fi","Favorite prompts","Search conversations","Photo gallery","Local dashboard","AI providers","Custom instructions","Rollback update","App Store","My Apps","App Storage","App details","Game","Most downloaded","Top rated","Newest"};
+static const char *const tool_names[]={"Nearby Wi-Fi","Saved Wi-Fi","Favorite prompts","Search conversations","Photo gallery","Local dashboard","AI providers","Custom instructions","Rollback update","App Store","My Apps","App Storage","App details","Game","Most downloaded","Top rated","Newest","Storage","Bluetooth","Verified apps","App updates"};
 
 static uint32_t system_version, system_uptime;
 static int16_t system_temp;
@@ -434,7 +436,7 @@ static void draw_preview(void) {
     footer_button(215,100,"Cancel",preview_select==2);
 }
 static void draw_edit(void) {
-    header(tool_edit==TE_THEME_NAME?"Name theme":tool_edit==TE_SEARCH?"Search conversations":tool_edit==TE_FAVORITE?"Favorite prompt":tool_edit==TE_INSTRUCTIONS?"Custom instructions":rename_id?"Rename conversation":edit_id?"Edit and resend":photo_attached?"Photo message":"New message");
+    header(tool_edit==TE_APP?"App input":tool_edit==TE_THEME_NAME?"Name theme":tool_edit==TE_SEARCH?"Search conversations":tool_edit==TE_FAVORITE?"Favorite prompt":tool_edit==TE_INSTRUCTIONS?"Custom instructions":rename_id?"Rename conversation":edit_id?"Edit and resend":photo_attached?"Photo message":"New message");
     const char *shown=input;
     rounded(7,34,306,145,COLOR_AI);
     uint16_t pos=0, lines=0, caret_line=0;
@@ -470,20 +472,20 @@ typedef enum {
     MENU_EXIT, MENU_INFO, MENU_SYSTEM, MENU_WIFI, MENU_SAVED, MENU_NEW, MENU_SEARCH, MENU_FAVORITES,
     MENU_GALLERY, MENU_AI, MENU_PROVIDER, MENU_INSTRUCTIONS, MENU_THEME, MENU_DISPLAY,
     MENU_GUIDE, MENU_UPDATE,MENU_LATEST, MENU_ROLLBACK,MENU_TOKEN, MENU_USAGE,
-    MENU_DASHBOARD,MENU_POWER, MENU_SETUP, MENU_SSH, MENU_COUNT
+    MENU_DASHBOARD,MENU_POWER, MENU_SETUP, MENU_SSH, MENU_STORAGE, MENU_BLUETOOTH, MENU_COUNT
 } menu_item_t;
 static const char *const menu_items[MENU_COUNT]={
     "Exit Pi84","Connection information","Pi system information","Wi-Fi manager","Saved conversations","New conversation",
     "Search conversations","Favorite prompts","Image gallery","AI settings","AI providers","Custom instructions",
     "Themes","Display settings","User guide","Check for update","Latest update","Rollback update",
-    "Token limit","Token / rate usage","Local dashboard","Pi power menu","Start Wi-Fi / API setup","SSH terminal"
+    "Token limit","Token / rate usage","Local dashboard","Pi power menu","Start Wi-Fi / API setup","SSH terminal","Storage","Bluetooth"
 };
 typedef enum { G_WIFI,G_LOOK,G_UPDATE,G_ADVANCED,G_HELP,G_CONNECT,G_TOOLS,G_AI,G_CHAT,G_EDIT,G_DIRECT } menu_group_t;
 static const uint8_t groups[][10]={
-    {MENU_WIFI,MENU_SETUP,255},
+    {MENU_WIFI,MENU_SETUP,MENU_BLUETOOTH,255},
     {MENU_THEME,MENU_DISPLAY,255},
     {MENU_UPDATE,MENU_LATEST,255},
-    {MENU_SSH,MENU_DASHBOARD,MENU_ROLLBACK,255},
+    {MENU_STORAGE,MENU_SSH,MENU_DASHBOARD,MENU_ROLLBACK,255},
     {MENU_GUIDE,255},
     {MENU_INFO,255},
     {MENU_SEARCH,MENU_FAVORITES,MENU_GALLERY,255},
@@ -504,7 +506,7 @@ static bool menu_available(uint8_t i) {
     if(!modern&&(i==MENU_AI||i==MENU_SAVED||i==MENU_TOKEN||i==MENU_USAGE))return false;
     if(i==MENU_SYSTEM&&!system_capable)return false;
     if(i==MENU_SSH&&(!pi_seen||!platform_capable||photo_attached))return false;
-    if(i==MENU_WIFI||i==MENU_SEARCH||i==MENU_FAVORITES||i==MENU_GALLERY||i==MENU_PROVIDER||i==MENU_INSTRUCTIONS||i==MENU_DASHBOARD||i==MENU_ROLLBACK)
+    if(i==MENU_WIFI||i==MENU_SEARCH||i==MENU_FAVORITES||i==MENU_GALLERY||i==MENU_PROVIDER||i==MENU_INSTRUCTIONS||i==MENU_DASHBOARD||i==MENU_ROLLBACK||i==MENU_STORAGE||i==MENU_BLUETOOTH)
         if(!tools_capable||photo_attached)return false;
     if(i==MENU_POWER&&(!power_capable||photo_attached))return false;
     return true;
@@ -907,7 +909,7 @@ static void draw_info(void) {
     text_at("CLEAR: back",118,224,COLOR_MUTED);
 }
 static bool app_loading(void){
-    return job==JOB_TOOL&&tool_kind>=TK_STORE&&tool_pending!=TA_APP_MOVE&&tool_pending!=TA_APP_RUN;
+    return job==JOB_TOOL&&tool_kind>=TK_STORE&&tool_pending!=TA_APP_MOVE&&tool_pending!=TA_APP_RUN&&tool_pending!=TA_APP_SELECT&&tool_pending!=TA_APP_INPUT;
 }
 static void draw_app_loading(void){
     static const char *const stages[]={"Connecting to store","Receiving catalog","Verifying catalog","Installing local package","Connecting for package","Downloading package","Verifying hash and signature","Saving to SD card","Complete","Removing app","Calculating storage","Using cached catalog"};
@@ -919,6 +921,7 @@ static void draw_app_loading(void){
     bool known=(phase==1||phase==5)&&app_total;
     if(known||phase==8){
         uint32_t percent=phase==8?100:app_done*100UL/app_total;
+        if(phase!=8&&app_done==app_total)percent=100;
         if(percent>100)percent=100;
         rect(24,101,(int)(percent*272/100),14,COLOR_FOCUS);
         snprintf(line,sizeof line,"%lu%%  |  %lu / %lu B",(unsigned long)percent,(unsigned long)app_done,(unsigned long)app_total);
@@ -936,8 +939,31 @@ static void draw_app_loading(void){
 }
 static void draw_tools(void){
     if(app_loading()){draw_app_loading();return;}
-    header(tool_names[tool_kind]);
-    if(tool_kind==TK_APP_DETAIL||tool_kind==TK_GAME){
+    header(tool_kind==TK_GAME&&app_mode==2?"App":tool_names[tool_kind]);
+    if(tool_kind==TK_STORAGE_SUMMARY){
+        static const uint8_t colors[]={COLOR_WARN,COLOR_FOCUS,COLOR_GOOD,COLOR_BAR};
+        static const char *const names[]={"System / other","App packages","App data","Available"};
+        char line[48];uint32_t total=storage_mib[0];int x=12;
+        snprintf(line,sizeof line,"%lu MiB total",(unsigned long)total);text_at(line,12,37,COLOR_WHITE);
+        for(uint8_t i=0;i<4;i++){
+            int w=total?(int)(storage_mib[i+1]/(total/296UL+1)):0;
+            if(w>308-x)w=308-x;
+            if(w>0)rect(x,58,w,18,colors[i]);x+=w;
+            rect(12,91+i*22,10,10,colors[i]);
+            snprintf(line,sizeof line,"%s: %lu MiB",names[i],(unsigned long)storage_mib[i+1]);text_at(line,30,91+i*22,COLOR_WHITE);
+        }
+        text_at("500 MB reserved for Linux and updates",12,185,COLOR_MUTED);
+        text_at("ENTER: manage apps | CLEAR: back",12,224,COLOR_MUTED);
+    }else if((tool_kind==TK_GAME||tool_kind==TK_BLUETOOTH)&&app_mode==2){
+        wrap_at(tool_text,10,32,300,COLOR_WHITE,7);
+        if(app_entry)text_at("ENTER: type input",12,196,COLOR_FOCUS);
+        else for(uint8_t i=0;i<tool_count;i++){
+            int y=124+i*16;
+            if(i==tool_selection)rect(8,y,304,15,COLOR_BAR);
+            text_at(tool_rows[i].title,14,y+3,i==tool_selection?COLOR_FOCUS:COLOR_WHITE);
+        }
+        text_at(job==JOB_TOOL?"Working...":"ENTER: select | CLEAR: back",10,224,COLOR_MUTED);
+    }else if(tool_kind==TK_APP_DETAIL||tool_kind==TK_GAME){
         if(app_valid){
             static const uint8_t colors[]={COLOR_BG,COLOR_BAR,COLOR_AI,COLOR_FOCUS,COLOR_HIGHLIGHT,COLOR_WARN,COLOR_WHITE,COLOR_INPUT};
             uint8_t w=tool_kind==TK_GAME?10:8,h=8,scale=tool_kind==TK_GAME?18:9;
@@ -952,7 +978,7 @@ static void draw_tools(void){
             text_at("Arrows: move | CLEAR: back",10,224,COLOR_MUTED);
         }else{
             wrap_at(tool_text,98,35,210,COLOR_WHITE,10);
-            text_at(app_installed==2?"ENTER: update | DEL: uninstall":app_installed?"ENTER: play | DEL: uninstall":"ENTER: install (no permissions)",12,211,COLOR_MUTED);
+            text_at(app_installed==2?"ENTER: update | DEL: uninstall":app_installed?"ENTER: open | DEL: uninstall":"ENTER: approve & install",12,211,COLOR_MUTED);
             text_at("CLEAR: back",12,224,COLOR_MUTED);
         }
     }else if(tool_kind==TK_DASHBOARD){
@@ -975,7 +1001,7 @@ static void draw_tools(void){
             tool_kind==TK_FAVORITES?"ENTER use | 2nd add | DEL delete":
             tool_kind==TK_SEARCH?"ENTER open | ALPHA search again":
             tool_kind==TK_GALLERY?"ENTER view photo | LEFT/RIGHT":
-            tool_kind>=TK_STORE?"ENTER details | 2nd apps | ALPHA sort/storage":
+            tool_kind==TK_UPDATES?"ENTER review | 2nd update all":tool_kind>=TK_STORE?"ENTER details | 2nd apps | ALPHA sort":
             "ENTER select | Configure in dashboard";
         text_at(hint,10,211,COLOR_MUTED);
         char page[30];snprintf(page,sizeof page,"Page %u%s",(unsigned)tool_page+1,tool_more?" >":"");
@@ -984,8 +1010,8 @@ static void draw_tools(void){
     if(notice[0]){rect(6,184,308,23,COLOR_BAR);wrap_at(notice,10,188,300,COLOR_WARN,2);}
     if(tool_confirm){
         rect(8,155,304,60,COLOR_BAR);outline(8,155,304,60,COLOR_WARN);
-        wrap_at(tool_kind==TK_ROLLBACK?"Roll back Pi software now?":tool_kind==TK_FAVORITES?"Delete this favorite?":tool_kind==TK_APP_DETAIL?"Uninstall this app?":"Switch Wi-Fi? Connection may drop.",15,162,290,COLOR_WARN,2);
-        text_at("ENTER confirm     CLEAR cancel",15,197,COLOR_WHITE);
+        wrap_at(tool_kind==TK_ROLLBACK?"Roll back Pi software now?":tool_kind==TK_FAVORITES?"Delete this favorite?":tool_kind==TK_APP_DETAIL?(tool_confirm==2?"Remove app AND saved data?":"Uninstall app, keep saved data?"):"Switch Wi-Fi? Connection may drop.",15,162,290,COLOR_WARN,2);
+        text_at(tool_kind==TK_APP_DETAIL?"ENTER confirm | DEL data | CLEAR cancel":"ENTER confirm     CLEAR cancel",15,197,COLOR_WHITE);
     }
 }
 static uint8_t hub_index(void){return screen==SCREEN_AI_HOME?1:screen==SCREEN_SETTINGS?2:0;}
@@ -1121,7 +1147,7 @@ static bool get_tools(uint8_t kind,uint16_t page){
     if(kind==TK_SEARCH){size_t n=strlen(tool_query);memcpy(b+3,tool_query,n);len+=n;}
     if(!begin(P_TOOL_LIST,b,len,JOB_TOOL))return false;
     app_phase=255;app_done=app_total=app_rate=0;
-    tool_kind=kind;tool_page=page;tool_count=tool_selection=tool_confirm=0;tool_more=false;tool_pending=0;
+    tool_kind=kind;app_mode=0;app_entry=false;tool_page=page;tool_count=tool_selection=tool_confirm=0;tool_more=false;tool_pending=0;
     tool_text[0]=0;screen=SCREEN_TOOLS;return true;
 }
 static bool tool_act(uint8_t action,const void *data,uint16_t n,job_t j){
@@ -1348,16 +1374,23 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
     if(job==JOB_TOOL){
         if(kind==P_APP_PROGRESS&&tool_kind>=TK_STORE&&n==13&&data[0]<12){
             uint32_t done=read32(data+1),total=read32(data+5);
-            if(done<=524288UL&&total<=524288UL&&(!total||done<=total)){app_phase=data[0];app_done=done;app_total=total;app_rate=read32(data+9);dirty=true;}
+            if(done<=10000000UL&&total<=10000000UL&&(!total||done<=total)){app_phase=data[0];app_done=done;app_total=total;app_rate=read32(data+9);dirty=true;}
             return;
+        }
+        if(kind==P_APP_VIEW&&tool_kind==TK_STORAGE_SUMMARY&&n==21&&data[0]==3){
+            for(uint8_t i=0;i<5;i++)storage_mib[i]=read32(data+1+i*4);
+            dirty=true;return;
+        }
+        if(kind==P_APP_VIEW&&(tool_kind==TK_GAME||tool_kind==TK_BLUETOOTH)&&n==2&&data[0]==2&&data[1]<=1){
+            app_mode=2;app_entry=data[1];app_valid=false;dirty=true;return;
         }
         if(kind==P_APP_VIEW&&(tool_kind==TK_APP_DETAIL||tool_kind==TK_GAME)){
             uint8_t mode=tool_kind==TK_GAME?1:0,w=mode?10:8;
             if(n!=3+w*8||data[0]!=mode||data[1]!=w||data[2]!=8){job_failure("Invalid app view");return;}
             for(uint8_t i=0;i<w*8;i++)if(data[i+3]>7){job_failure("Invalid app pixel");return;}
-            memcpy(app_view,data+3,w*8);app_valid=true;dirty=true;return;
+            memcpy(app_view,data+3,w*8);app_mode=mode;app_valid=true;dirty=true;return;
         }
-        if(kind==P_TOOL_BEGIN&&n==4&&data[0]==tool_kind){
+        if(kind==P_TOOL_BEGIN&&n==4&&(data[0]==tool_kind||(tool_kind==TK_BLUETOOTH&&data[0]==TK_GAME))){
             tool_page=(uint16_t)(data[1]|((uint16_t)data[2]<<8));tool_more=data[3]!=0;tool_count=tool_selection=0;dirty=true;return;
         }
         if(kind==P_TOOL_ROW&&n>=9&&tool_count<6){
@@ -1491,7 +1524,8 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
             else if(tool_pending==TA_PROVIDER){note("Provider selected");}
             else if(tool_pending==TA_DASHBOARD_CLOSE){screen=SCREEN_MENU;tool_text[0]=0;note("Dashboard closed");}
             else if(tool_pending==TA_APP_INSTALL)app_installed=1;
-            else if(tool_pending==TA_APP_REMOVE)app_installed=0;
+            else if(tool_pending==TA_APP_REMOVE||tool_pending==TA_APP_REMOVE_DATA)app_installed=0;
+            else if(tool_pending==TA_APP_UPDATE_ALL)note(tool_text);
             tool_pending=0;
         }
         if(job==JOB_PREF) {draft=prefs;note(prefs.model==0?"Saved. Camera disabled.":"Settings saved");}
@@ -1646,6 +1680,10 @@ static void insert_char(char c) {
 }
 static void send_input(void) {
     uint8_t data[INPUT_CAP+4];
+    if(tool_edit==TE_APP){
+        if(input_len&&tool_act(TA_APP_INPUT,input,input_len,JOB_TOOL)){reset_input();screen=SCREEN_TOOLS;}
+        return;
+    }
     if(tool_edit==TE_THEME_NAME){
         if(!input_len)return;
         strcpy(look_draft.custom[look_draft.active-THEME_COUNT].name,input);
@@ -1727,6 +1765,8 @@ static void activate_menu(uint8_t action){
                 case MENU_EXIT:exiting=true;break;
                 case MENU_INFO:screen=SCREEN_INFO;break;
                 case MENU_WIFI:get_tools(TK_WIFI,0);break;
+                case MENU_STORAGE:memset(storage_mib,0,sizeof storage_mib);get_tools(TK_STORAGE_SUMMARY,0);break;
+                case MENU_BLUETOOTH:app_origin=TK_BLUETOOTH;get_tools(TK_BLUETOOTH,0);break;
                 case MENU_SEARCH:open_edit();tool_edit=TE_SEARCH;break;
                 case MENU_FAVORITES:
                     if(menu_from_edit){if(input_len)tool_act(TA_FAV_SAVE,input,input_len,JOB_TOOL);else note("Type a draft first");}
@@ -1887,11 +1927,25 @@ static void press(kb_lkey_t key) {
         }
     } else if(screen==SCREEN_TOOLS){
         if(job!=JOB_NONE)return;
+        if(tool_kind==TK_STORAGE_SUMMARY){
+            if(key==kb_KeyEnter)get_tools(TK_STORAGE,0);
+            else if(key==kb_KeyClear||key==kb_KeyMode)screen=SCREEN_SETTINGS;
+            return;
+        }
+        if((tool_kind==TK_GAME||tool_kind==TK_BLUETOOTH)&&app_mode==2){
+            if(key==kb_KeyClear||key==kb_KeyMode){if(tool_kind==TK_BLUETOOTH)screen=SCREEN_SETTINGS;else get_tools(app_origin,0);return;}
+            if(app_entry){if(key==kb_KeyEnter){open_edit();tool_edit=TE_APP;}return;}
+            if(key==kb_KeyUp&&tool_selection)tool_selection--;
+            else if(key==kb_KeyDown&&tool_selection+1<tool_count)tool_selection++;
+            else if(key==kb_KeyEnter&&tool_selection<tool_count)tool_act(TA_APP_SELECT,&tool_selection,1,JOB_TOOL);
+            return;
+        }
         if(tool_kind==TK_APP_DETAIL||tool_kind==TK_GAME){
             uint8_t b[4];put32(b,app_id);
             if(tool_confirm){
                 if(key==kb_KeyClear)tool_confirm=0;
-                else if(key==kb_KeyEnter){tool_confirm=0;tool_act(TA_APP_REMOVE,b,4,JOB_TOOL);}
+                else if(key==kb_KeyDel)tool_confirm=tool_confirm==1?2:1;
+                else if(key==kb_KeyEnter){uint8_t a=tool_confirm==2?TA_APP_REMOVE_DATA:TA_APP_REMOVE;tool_confirm=0;tool_act(a,b,4,JOB_TOOL);}
                 return;
             }
             if(key==kb_KeyClear||key==kb_KeyMode){get_tools(app_origin,0);return;}
@@ -1900,15 +1954,15 @@ static void press(kb_lkey_t key) {
                 if(direction<4)tool_act(TA_APP_MOVE,&direction,1,JOB_TOOL);
             }else if(key==kb_KeyEnter){
                 if(app_installed==1){
-                    if(tool_act(TA_APP_RUN,b,4,JOB_TOOL)){tool_kind=TK_GAME;app_valid=false;tool_text[0]=0;}
+                    if(tool_act(TA_APP_RUN,b,4,JOB_TOOL)){tool_kind=TK_GAME;app_valid=false;app_mode=0;tool_text[0]=0;}
                 }else tool_act(TA_APP_INSTALL,b,4,JOB_TOOL);
             }else if(key==kb_KeyDel&&app_installed)tool_confirm=1;
             return;
         }
         if(tool_kind>=TK_STORE){
             if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_HOME;return;}
-            if(key==kb_Key2nd){get_tools(tool_kind==TK_MY_APPS||tool_kind==TK_STORAGE?TK_STORE:TK_MY_APPS,0);return;}
-            if(key==kb_KeyAlpha){get_tools(tool_kind==TK_MY_APPS?TK_STORAGE:tool_kind==TK_STORE?TK_POPULAR:tool_kind==TK_POPULAR?TK_RATED:tool_kind==TK_RATED?TK_NEWEST:TK_STORE,0);return;}
+            if(key==kb_Key2nd){if(tool_kind==TK_UPDATES)tool_act(TA_APP_UPDATE_ALL,NULL,0,JOB_TOOL);else get_tools(tool_kind==TK_MY_APPS||tool_kind==TK_STORAGE?TK_STORE:TK_MY_APPS,0);return;}
+            if(key==kb_KeyAlpha){get_tools(tool_kind==TK_MY_APPS?TK_UPDATES:tool_kind==TK_UPDATES?TK_STORAGE_SUMMARY:tool_kind==TK_STORE?TK_POPULAR:tool_kind==TK_POPULAR?TK_RATED:tool_kind==TK_RATED?TK_NEWEST:tool_kind==TK_NEWEST?TK_VERIFIED:TK_STORE,0);return;}
             if(key==kb_KeyEnter&&tool_selection<tool_count){
                 uint8_t b[4];app_id=tool_rows[tool_selection].id;put32(b,app_id);
                 if(tool_act(TA_APP_DETAIL,b,4,JOB_TOOL)){
@@ -2146,7 +2200,7 @@ static void press(kb_lkey_t key) {
     } else if(screen==SCREEN_EDIT) {
         if(job==JOB_RENAME||job==JOB_TOOL)return;
         if(key==kb_KeyEnter) send_input();
-        else if(key==kb_KeyClear){if(photo_attached) drop_photo();screen=tool_edit==TE_THEME_NAME?SCREEN_THEME:tool_edit?SCREEN_MENU:rename_id?SCREEN_LIST:SCREEN_CHAT;tool_edit=0;rename_id=edit_id=0;edit_photo=false;}
+        else if(key==kb_KeyClear){if(photo_attached) drop_photo();screen=tool_edit==TE_APP?SCREEN_TOOLS:tool_edit==TE_THEME_NAME?SCREEN_THEME:tool_edit?SCREEN_MENU:rename_id?SCREEN_LIST:SCREEN_CHAT;tool_edit=0;rename_id=edit_id=0;edit_photo=false;}
         else if(key==kb_KeyMode&&!rename_id&&!edit_id&&!tool_edit){menu_from_edit=true;open_group(G_EDIT,SCREEN_EDIT);}
         else edit_key(key);
     }

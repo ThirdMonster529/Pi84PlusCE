@@ -2,6 +2,6 @@
 #ifndef PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_DATE "2026-12-26"
-#define PI84_PREVIOUS_VERSION "0.6.1"
-#define PI84_RELEASE_CHANGES "- Fix missing community trust key: signed apps such as Alien Escape now appear and install from the official App Store without manual key setup.\n\n- Community apps still require a valid separate Ed25519 signature. Firmware OTA security and recovery are unchanged."
+#define PI84_PREVIOUS_VERSION "0.6.2"
+#define PI84_RELEASE_CHANGES "- SDK 2 adds declarative app screens, buttons, text input, private data and controlled online requests. SDK 1 games remain supported.\n\n- App storage uses a 5 MB default allocation and keeps 500 MB free. Updates replace packages without deleting app data.\n\n- Developer packages use local signatures and a separate installation namespace. Official apps use firmware-owned handlers.\n\n- Weather, Wikipedia, phone messages and contacts, online chess, email and smart home clients require compatible services and setup. Bluetooth phone capabilities depend on your device."
 #endif

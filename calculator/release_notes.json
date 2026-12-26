@@ -1,1 +1,11 @@
-{"version":"0.6.2","previous":"0.6.1","date":"2026-12-26","changes":["Fix missing community trust key: signed apps such as Alien Escape now appear and install from the official App Store without manual key setup.","Community apps still require a valid separate Ed25519 signature. Firmware OTA security and recovery are unchanged."]}
+{
+  "version": "0.7.0",
+  "previous": "0.6.2",
+  "date": "2026-12-26",
+  "changes": [
+    "SDK 2 adds declarative app screens, buttons, text input, private data and controlled online requests. SDK 1 games remain supported.",
+    "App storage uses a 5 MB default allocation and keeps 500 MB free. Updates replace packages without deleting app data.",
+    "Developer packages use local signatures and a separate installation namespace. Official apps use firmware-owned handlers.",
+    "Weather, Wikipedia, phone messages and contacts, online chess, email and smart home clients require compatible services and setup. Bluetooth phone capabilities depend on your device."
+  ]
+}

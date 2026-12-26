@@ -1,0 +1,205 @@
+[
+  {
+    "package": {
+      "id": "official-weather",
+      "name": "Weather",
+      "version": 1,
+      "description": "Current conditions and forecast by city.",
+      "author": "Pi84",
+      "sdk": 2,
+      "icon": [
+        "00033000",
+        "00333300",
+        "03366330",
+        "33666633",
+        "33666633",
+        "03366330",
+        "00333300",
+        "00033000"
+      ],
+      "publisher": "pi84-official",
+      "allocation": 5000000,
+      "permissions": [
+        "weather"
+      ],
+      "source": "official",
+      "size": 0,
+      "original_id": "official-weather"
+    },
+    "official": true
+  },
+  {
+    "package": {
+      "id": "official-wiki",
+      "name": "Wikipedia",
+      "version": 1,
+      "description": "Search Wikipedia article excerpts.",
+      "author": "Pi84",
+      "sdk": 2,
+      "icon": [
+        "00033000",
+        "00333300",
+        "03366330",
+        "33666633",
+        "33666633",
+        "03366330",
+        "00333300",
+        "00033000"
+      ],
+      "publisher": "pi84-official",
+      "allocation": 5000000,
+      "permissions": [
+        "wikipedia"
+      ],
+      "source": "official",
+      "size": 0,
+      "original_id": "official-wiki"
+    },
+    "official": true
+  },
+  {
+    "package": {
+      "id": "official-messages",
+      "name": "Messages",
+      "version": 1,
+      "description": "Read recent phone messages and send texts over Bluetooth.",
+      "author": "Pi84",
+      "sdk": 2,
+      "icon": [
+        "00033000",
+        "00333300",
+        "03366330",
+        "33666633",
+        "33666633",
+        "03366330",
+        "00333300",
+        "00033000"
+      ],
+      "publisher": "pi84-official",
+      "allocation": 5000000,
+      "permissions": [
+        "paired-phone"
+      ],
+      "source": "official",
+      "size": 0,
+      "original_id": "official-messages"
+    },
+    "official": true
+  },
+  {
+    "package": {
+      "id": "official-contacts",
+      "name": "Contacts",
+      "version": 1,
+      "description": "Browse your paired phone's contacts.",
+      "author": "Pi84",
+      "sdk": 2,
+      "icon": [
+        "00033000",
+        "00333300",
+        "03366330",
+        "33666633",
+        "33666633",
+        "03366330",
+        "00333300",
+        "00033000"
+      ],
+      "publisher": "pi84-official",
+      "allocation": 5000000,
+      "permissions": [
+        "paired-phone"
+      ],
+      "source": "official",
+      "size": 0,
+      "original_id": "official-contacts"
+    },
+    "official": true
+  },
+  {
+    "package": {
+      "id": "official-email",
+      "name": "Email",
+      "version": 1,
+      "description": "Read your configured IMAP inbox.",
+      "author": "Pi84",
+      "sdk": 2,
+      "icon": [
+        "00033000",
+        "00333300",
+        "03366330",
+        "33666633",
+        "33666633",
+        "03366330",
+        "00333300",
+        "00033000"
+      ],
+      "publisher": "pi84-official",
+      "allocation": 5000000,
+      "permissions": [
+        "owner-email"
+      ],
+      "source": "official",
+      "size": 0,
+      "original_id": "official-email"
+    },
+    "official": true
+  },
+  {
+    "package": {
+      "id": "official-chess",
+      "name": "Online Chess",
+      "version": 1,
+      "description": "View and play ongoing Lichess games.",
+      "author": "Pi84",
+      "sdk": 2,
+      "icon": [
+        "00033000",
+        "00333300",
+        "03366330",
+        "33666633",
+        "33666633",
+        "03366330",
+        "00333300",
+        "00033000"
+      ],
+      "publisher": "pi84-official",
+      "allocation": 5000000,
+      "permissions": [
+        "owner-lichess"
+      ],
+      "source": "official",
+      "size": 0,
+      "original_id": "official-chess"
+    },
+    "official": true
+  },
+  {
+    "package": {
+      "id": "official-home",
+      "name": "Smart Home",
+      "version": 1,
+      "description": "View and control configured Home Assistant switches.",
+      "author": "Pi84",
+      "sdk": 2,
+      "icon": [
+        "00033000",
+        "00333300",
+        "03366330",
+        "33666633",
+        "33666633",
+        "03366330",
+        "00333300",
+        "00033000"
+      ],
+      "publisher": "pi84-official",
+      "allocation": 5000000,
+      "permissions": [
+        "owner-home"
+      ],
+      "source": "official",
+      "size": 0,
+      "original_id": "official-home"
+    },
+    "official": true
+  }
+]

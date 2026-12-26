@@ -263,10 +263,10 @@ class Security(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Ed25519"):ota.canonical_public(data)
 
     def test_manual_asset_integrity(self):
-        # The baseline archive and manual assets are matching v0.4.6 binaries
-        # locally; CI rebuilds v0.4.7 before running these same assertions.
+        # CI rebuilds the release before this test. Require the exact source
+        # version instead of a stale historical version allowlist.
         d=self.root/"artifact";shutil.copytree(ROOT/"release",d)
-        self.assertIn(artifact.verify(d),("0.4.6","0.4.7","0.4.8","0.5.0","0.5.1","0.5.2","0.5.3","0.6.0","0.6.1","0.6.2"))
+        self.assertEqual(artifact.verify(d),(ROOT/"pi/VERSION").read_text().strip())
         for name in sorted(artifact.MANUAL):
             f=d/name;raw=f.read_bytes()
             f.write_bytes(raw[:-1]+bytes([raw[-1]^1]))
