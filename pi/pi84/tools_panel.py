@@ -61,7 +61,7 @@ def action(session,frame,cancel):
     raw=frame.payload
     if not raw:raise ValueError("Invalid panel action.")
     kind,data=raw[0],raw[1:]
-    if kind in (community.DETAIL,community.INSTALL,community.RUN,community.REMOVE,community.MOVE,community.SELECT,community.INPUT,community.REMOVE_DATA,community.UPDATE_ALL):
+    if kind in (community.DETAIL,community.INSTALL,community.RUN,community.REMOVE,community.MOVE,community.SELECT,community.INPUT,community.REMOVE_DATA,community.UPDATE_ALL,community.NATIVE_BACK):
         community.action(session,frame,cancel,kind,data);return False
     if kind in (CONNECT,FAVORITE_GET,FAVORITE_DELETE):
         if len(data)!=4:raise ValueError("Invalid row ID.")

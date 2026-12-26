@@ -55,5 +55,5 @@ class Wire(unittest.TestCase):
             link.send(p.TERMINAL,3,b"\x00")
             self.assertIn(b"Terminal disabled",link.receive(p.ERROR,3).payload)
             link.send(p.TOOL_LIST,4,struct.pack("<BH",9,0)+b"hello")
-            self.assertIn(b"Invalid calculator request",link.receive(p.ERROR,4).payload)
+            self.assertIn(b"App or tool request rejected",link.receive(p.ERROR,4).payload)
 if __name__=="__main__":unittest.main()

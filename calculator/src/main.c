@@ -49,7 +49,7 @@
 #define COLOR_SWATCH 14
 #define COLOR_TRANSPARENT 255
 
-typedef enum { SCREEN_CHAT, SCREEN_EDIT, SCREEN_PREVIEW, SCREEN_MENU, SCREEN_INFO, SCREEN_PREF, SCREEN_LIST, SCREEN_USAGE, SCREEN_LIVE, SCREEN_TOKEN, SCREEN_UPDATE, SCREEN_GUIDE, SCREEN_RELEASE_NOTES, SCREEN_THEME, SCREEN_SETUP_CONFIRM, SCREEN_DISPLAY, SCREEN_SYSTEM, SCREEN_POWER, SCREEN_POWER_CONFIRM, SCREEN_POWER_RESULT, SCREEN_TOOLS, SCREEN_COLOR, SCREEN_HOME, SCREEN_TERMINAL, SCREEN_AI_HOME, SCREEN_SETTINGS } screen_t;
+typedef enum { SCREEN_CHAT, SCREEN_EDIT, SCREEN_PREVIEW, SCREEN_MENU, SCREEN_INFO, SCREEN_PREF, SCREEN_LIST, SCREEN_USAGE, SCREEN_LIVE, SCREEN_TOKEN, SCREEN_UPDATE, SCREEN_GUIDE, SCREEN_RELEASE_NOTES, SCREEN_THEME, SCREEN_SETUP_CONFIRM, SCREEN_DISPLAY, SCREEN_SYSTEM, SCREEN_POWER, SCREEN_POWER_CONFIRM, SCREEN_POWER_RESULT, SCREEN_TOOLS, SCREEN_COLOR, SCREEN_HOME, SCREEN_TERMINAL, SCREEN_AI_HOME, SCREEN_SETTINGS, SCREEN_HELP } screen_t;
 typedef enum { JOB_NONE, JOB_CHAT, JOB_CAPTURE, JOB_OTHER, JOB_UPDATE, JOB_PAGE, JOB_LIST, JOB_PREF, JOB_USAGE, JOB_LIVE, JOB_RENAME, JOB_SYSTEM, JOB_POWER, JOB_TOOL, JOB_LOOK, JOB_TERMINAL } job_t;
 typedef struct {
     char body[MSG_CAP+1];
@@ -81,7 +81,7 @@ static uint8_t display_row, power_choice, power_confirm;
 static bool system_capable, power_capable, system_loaded, tools_capable, custom_vision;
 static char provider_label[96]="Custom";
 enum {TK_WIFI,TK_SAVED_WIFI,TK_FAVORITES,TK_SEARCH,TK_GALLERY,TK_DASHBOARD,TK_PROVIDERS,TK_INSTRUCTIONS,TK_ROLLBACK,TK_STORE,TK_MY_APPS,TK_STORAGE,TK_APP_DETAIL,TK_GAME,TK_POPULAR,TK_RATED,TK_NEWEST,TK_STORAGE_SUMMARY,TK_BLUETOOTH,TK_VERIFIED,TK_UPDATES};
-enum {TA_CONNECT=1,TA_FAV_GET,TA_FAV_SAVE,TA_FAV_DELETE,TA_PHOTO,TA_PROVIDER,TA_INSTRUCTIONS,TA_DASHBOARD_CLOSE,TA_APP_DETAIL,TA_APP_INSTALL,TA_APP_RUN,TA_APP_REMOVE,TA_APP_MOVE,TA_APP_SELECT,TA_APP_INPUT,TA_APP_REMOVE_DATA,TA_APP_UPDATE_ALL};
+enum {TA_CONNECT=1,TA_FAV_GET,TA_FAV_SAVE,TA_FAV_DELETE,TA_PHOTO,TA_PROVIDER,TA_INSTRUCTIONS,TA_DASHBOARD_CLOSE,TA_APP_DETAIL,TA_APP_INSTALL,TA_APP_RUN,TA_APP_REMOVE,TA_APP_MOVE,TA_APP_SELECT,TA_APP_INPUT,TA_APP_REMOVE_DATA,TA_APP_UPDATE_ALL,TA_NATIVE_BACK};
 enum {TE_NONE,TE_SEARCH,TE_FAVORITE,TE_INSTRUCTIONS,TE_THEME_NAME,TE_TERMINAL,TE_APP};
 static uint8_t tool_kind,tool_selection,tool_count,tool_edit,tool_pending,tool_confirm;
 static bool tool_more, gallery_preview,rollback_request;
@@ -91,6 +91,9 @@ static struct {uint32_t id,aux; char title[41],desc[79];} tool_rows[6];
 static uint8_t app_view[80],app_origin,app_installed;
 static bool app_valid,app_entry;
 static uint8_t app_mode;
+static bool app_nested;
+static uint8_t row_icons[6][64],row_icon_mask;
+static char native_title[41];
 static uint32_t storage_mib[5];
 static uint8_t app_phase=255;
 static uint32_t app_done,app_total,app_rate;
@@ -110,7 +113,8 @@ static bool term_modern;
 static clock_t term_poll;
 
 static uint8_t selected_message, menu_top, pref_row, list_select, list_count;
-static uint8_t guide_topic;
+static uint8_t guide_topic,help_category=255,help_selection,help_top;
+static bool help_from_home;
 static uint16_t doc_scroll;
 static uint16_t page_num, list_page;
 static bool page_newer;
@@ -319,17 +323,35 @@ static void header(const char *title) {
     rect(0,0,320,CHAT_TOP,COLOR_BAR);
     const char *version="v" PI84_VERSION_STR;
     int vx=310-(int)gfx_GetStringWidth(version);
-    text_at(version,vx,9,COLOR_MUTED);
+    text_at(version,vx,3,COLOR_MUTED);
     uint8_t col=ai_ready?COLOR_GOOD:(pi_seen?COLOR_WARN:COLOR_MUTED);
-    // Give the actual compiled version a fixed right-aligned space and
-    // prevent a long screen title or status from drawing into it.
-    uint16_t max_status=(uint16_t)(vx-8-112);
-    line_t st=text_line(status,(uint16_t)strlen(status),0,max_status,char_width);
+    line_t st=text_line(status,(uint16_t)strlen(status),0,100,char_width);
     int sx=vx-8-st.width;
-    gfx_SetColor(col); gfx_FillCircle(sx-8,13,3); draw_line(status,st,sx,9,col);
-    uint16_t title_width=(uint16_t)(sx>26?sx-26:1);
-    line_t t=text_line(title,(uint16_t)strlen(title),0,title_width,char_width);
-    draw_line(title,t,9,9,COLOR_WHITE);
+    gfx_SetColor(col);gfx_FillCircle(sx-8,7,3);draw_line(status,st,sx,3,col);
+    char path[110];
+    const char *parent="Home";
+    if(screen==SCREEN_AI_HOME)title="AI Assistant";
+    else if(screen==SCREEN_SETTINGS)title="Settings";
+    else if(screen==SCREEN_HOME)title="";
+    else if(screen==SCREEN_HELP||screen==SCREEN_GUIDE){
+        parent="Home/Help";if(screen==SCREEN_HELP)title=help_category==255?"":guide_category_title(help_category);
+    } else if(screen==SCREEN_TOOLS||(screen==SCREEN_EDIT&&tool_edit==TE_APP)){
+        uint8_t base=tool_kind==TK_GAME||tool_kind==TK_APP_DETAIL?app_origin:tool_kind;
+        if(base==TK_MY_APPS)parent="Home/Apps";
+        else if(base==TK_STORAGE||base==TK_STORAGE_SUMMARY)parent="Home/Settings/Storage";
+        else if(base==TK_BLUETOOTH)parent="Home/Settings/Connections";
+        else if(base>=TK_STORE)parent="Home/App Store";
+        else if(base==TK_WIFI||base==TK_SAVED_WIFI)parent="Home/Settings/Connections";
+        else if(base==TK_DASHBOARD||base==TK_ROLLBACK)parent="Home/Settings/Advanced";
+        else parent="Home/AI Assistant";
+        if(tool_kind==TK_MY_APPS||tool_kind==TK_STORE||tool_kind==TK_STORAGE_SUMMARY)title="";
+        if((tool_kind==TK_GAME||tool_kind==TK_APP_DETAIL||tool_kind==TK_BLUETOOTH)&&native_title[0])title=native_title;
+    } else if(screen==SCREEN_CHAT||screen==SCREEN_LIST||screen==SCREEN_TOKEN||screen==SCREEN_PREF||screen==SCREEN_USAGE||(screen==SCREEN_EDIT&&tool_edit==TE_NONE))parent="Home/AI Assistant";
+    else if(screen!=SCREEN_LIVE&&screen!=SCREEN_PREVIEW&&screen!=SCREEN_POWER&&screen!=SCREEN_POWER_CONFIRM&&screen!=SCREEN_POWER_RESULT)parent=menu_parent==SCREEN_AI_HOME||menu_parent==SCREEN_CHAT?"Home/AI Assistant":"Home/Settings";
+    snprintf(path,sizeof path,"%s%s%s",parent,title[0]?"/":"",title);
+    if(gfx_GetStringWidth(path)>300)snprintf(path,sizeof path,"Home/.../%s",title[0]?title:parent+5);
+    line_t t=text_line(path,(uint16_t)strlen(path),0,300,char_width);
+    text_at("Pi84",9,3,COLOR_WHITE);draw_line(path,t,9,15,COLOR_WHITE);
 }
 static void draw_scrollbar(int x,int y,int height,uint32_t total,uint32_t visible,uint32_t position) {
     scrollbar_t thumb=scrollbar_geometry((uint16_t)height,total,visible,position);
@@ -482,18 +504,18 @@ static const char *const menu_items[MENU_COUNT]={
 };
 typedef enum { G_WIFI,G_LOOK,G_UPDATE,G_ADVANCED,G_HELP,G_CONNECT,G_TOOLS,G_AI,G_CHAT,G_EDIT,G_DIRECT } menu_group_t;
 static const uint8_t groups[][10]={
-    {MENU_WIFI,MENU_SETUP,MENU_BLUETOOTH,255},
+    {MENU_WIFI,MENU_SETUP,MENU_BLUETOOTH,MENU_INFO,255},
     {MENU_THEME,MENU_DISPLAY,255},
     {MENU_UPDATE,MENU_LATEST,255},
-    {MENU_STORAGE,MENU_SSH,MENU_DASHBOARD,MENU_ROLLBACK,255},
-    {MENU_GUIDE,255},
-    {MENU_INFO,255},
+    {MENU_SSH,MENU_DASHBOARD,MENU_ROLLBACK,255},
+    {MENU_STORAGE,255},
+    {MENU_SYSTEM,255},
     {MENU_SEARCH,MENU_FAVORITES,MENU_GALLERY,255},
     {MENU_AI,MENU_PROVIDER,MENU_INSTRUCTIONS,MENU_TOKEN,255},
     {MENU_AI,MENU_PROVIDER,MENU_TOKEN,MENU_USAGE,MENU_FAVORITES,MENU_THEME,MENU_DISPLAY,MENU_SETUP,MENU_UPDATE,255},
     {MENU_AI,MENU_TOKEN,MENU_USAGE,MENU_FAVORITES,MENU_THEME,MENU_DISPLAY,MENU_GUIDE,MENU_LATEST,255},
 };
-static const char *const group_titles[]={"Internet & Wi-Fi","Appearance","Software update","Advanced","Help","Connection","Chat tools","AI settings","Chat options","Draft options"};
+static const char *const group_titles[]={"Internet & Wi-Fi","Appearance","Software update","Advanced","Storage","Device info","Chat tools","AI settings","Chat options","Draft options"};
 static uint8_t menu_group=G_WIFI;
 static uint8_t menu_count(void){if(menu_group==G_DIRECT)return 0;uint8_t n=0;while(groups[menu_group][n]!=255)n++;return n;}
 static void open_group(uint8_t g,screen_t parent){
@@ -675,17 +697,32 @@ static void wrap_at(const char *text,int x,int y,int width,uint8_t col,uint8_t l
 static const char *document_body(void) {
     return screen==SCREEN_GUIDE?guide_body(guide_topic):PI84_RELEASE_CHANGES;
 }
+static void draw_help(void){
+    header("Help");
+    uint8_t total=help_category==255?guide_category_count():guide_category_size(help_category);
+    if(help_selection<help_top)help_top=help_selection;
+    if(help_selection>=help_top+6)help_top=help_selection-5;
+    for(uint8_t j=0;j<6&&help_top+j<total;j++){
+        uint8_t i=help_top+j;
+        int y=32+j*28;rounded(9,y,292,25,COLOR_AI);
+        if(i==help_selection)outline(9,y,292,25,COLOR_HIGHLIGHT);
+        rect(17,y+8,9,9,COLOR_FOCUS);
+        text_at(help_category==255?guide_category_title(i):guide_title(guide_category_topic(help_category,i)),34,y+9,COLOR_WHITE);
+    }
+    draw_scrollbar(309,32,165,total,6,help_top);
+    text_at("UP/DOWN select | ENTER open | CLEAR back",8,224,COLOR_MUTED);
+}
 static void draw_document(void) {
     bool guide=screen==SCREEN_GUIDE;
     const char *body=document_body();
     uint16_t max=document_max_scroll(body,char_width);
     if(doc_scroll>max)doc_scroll=max;
-    header(guide?"User guide":"Latest update");
+    header(guide?guide_title(guide_topic):"Latest update");
     if(guide){
         text_at(guide_title(guide_topic),12,37,COLOR_FOCUS);
         char page[14];snprintf(page,sizeof page,"%u/%u",(unsigned)guide_topic+1,(unsigned)guide_count());
         text_at(page,308-(int)gfx_GetStringWidth(page),37,COLOR_MUTED);
-        text_at("LEFT/RIGHT: change topic",12,51,COLOR_MUTED);
+        text_at("UP/DOWN: scroll | CLEAR: topics",12,51,COLOR_MUTED);
     }else{
         text_at("Pi84 v" PI84_VERSION_STR "  |  " PI84_RELEASE_DATE,12,37,COLOR_FOCUS);
         text_at("Changes since v" PI84_PREVIOUS_VERSION,12,51,COLOR_MUTED);
@@ -909,7 +946,7 @@ static void draw_info(void) {
     text_at("CLEAR: back",118,224,COLOR_MUTED);
 }
 static bool app_loading(void){
-    return job==JOB_TOOL&&tool_kind>=TK_STORE&&tool_pending!=TA_APP_MOVE&&tool_pending!=TA_APP_RUN&&tool_pending!=TA_APP_SELECT&&tool_pending!=TA_APP_INPUT;
+    return job==JOB_TOOL&&tool_kind>=TK_STORE&&tool_kind!=TK_MY_APPS&&tool_pending!=TA_NATIVE_BACK&&tool_pending!=TA_APP_MOVE&&tool_pending!=TA_APP_RUN&&tool_pending!=TA_APP_SELECT&&tool_pending!=TA_APP_INPUT;
 }
 static void draw_app_loading(void){
     static const char *const stages[]={"Connecting to store","Receiving catalog","Verifying catalog","Installing local package","Connecting for package","Downloading package","Verifying hash and signature","Saving to SD card","Complete","Removing app","Calculating storage","Using cached catalog"};
@@ -939,7 +976,7 @@ static void draw_app_loading(void){
 }
 static void draw_tools(void){
     if(app_loading()){draw_app_loading();return;}
-    header(tool_kind==TK_GAME&&app_mode==2?"App":tool_names[tool_kind]);
+    header(tool_kind==TK_GAME&&(app_mode==2||app_mode==4)?(native_title[0]?native_title:"App"):tool_names[tool_kind]);
     if(tool_kind==TK_STORAGE_SUMMARY){
         static const uint8_t colors[]={COLOR_WARN,COLOR_FOCUS,COLOR_GOOD,COLOR_BAR};
         static const char *const names[]={"System / other","App packages","App data","Available"};
@@ -954,7 +991,7 @@ static void draw_tools(void){
         }
         text_at("500 MB reserved for Linux and updates",12,185,COLOR_MUTED);
         text_at("ENTER: manage apps | CLEAR: back",12,224,COLOR_MUTED);
-    }else if((tool_kind==TK_GAME||tool_kind==TK_BLUETOOTH)&&app_mode==2){
+    }else if((tool_kind==TK_GAME||tool_kind==TK_BLUETOOTH)&&(app_mode==2||app_mode==4)){
         wrap_at(tool_text,10,32,300,COLOR_WHITE,7);
         if(app_entry)text_at("ENTER: type input",12,196,COLOR_FOCUS);
         else for(uint8_t i=0;i<tool_count;i++){
@@ -992,8 +1029,15 @@ static void draw_tools(void){
         for(uint8_t i=0;i<tool_count;i++){
             int y=31+i*28;rounded(8,y,304,26,COLOR_AI);
             if(i==tool_selection)outline(8,y,304,26,COLOR_HIGHLIGHT);
-            wrap_at(tool_rows[i].title,15,y+3,286,COLOR_WHITE,1);
-            wrap_at(tool_rows[i].desc,15,y+15,286,COLOR_MUTED,1);
+            int left=15;
+            if(tool_kind>=TK_STORE){
+                static const uint8_t colors[]={COLOR_BG,COLOR_BAR,COLOR_AI,COLOR_FOCUS,COLOR_HIGHLIGHT,COLOR_WARN,COLOR_WHITE,COLOR_INPUT};
+                if(row_icon_mask&(1<<i)){for(uint8_t py=0;py<8;py++)for(uint8_t px=0;px<8;px++)rect(12+3*px,y+1+3*py,3,3,colors[row_icons[i][py*8+px]]);}
+                else{rounded(12,y+2,22,22,COLOR_INPUT);text_at("?",20,y+10,COLOR_FOCUS);}
+                left=43;
+            }
+            wrap_at(tool_rows[i].title,left,y+3,302-left,COLOR_WHITE,1);
+            wrap_at(tool_rows[i].desc,left,y+15,302-left,COLOR_MUTED,1);
         }
         if(!tool_count)text_at(job==JOB_TOOL?"Loading...":"No items found.",16,39,COLOR_MUTED);
         const char *hint=tool_kind==TK_WIFI?"ALPHA saved | 2nd scan | LEFT/RIGHT":
@@ -1001,7 +1045,7 @@ static void draw_tools(void){
             tool_kind==TK_FAVORITES?"ENTER use | 2nd add | DEL delete":
             tool_kind==TK_SEARCH?"ENTER open | ALPHA search again":
             tool_kind==TK_GALLERY?"ENTER view photo | LEFT/RIGHT":
-            tool_kind==TK_UPDATES?"ENTER review | 2nd update all":tool_kind>=TK_STORE?"ENTER details | 2nd apps | ALPHA sort":
+            tool_kind==TK_UPDATES?"ENTER review | 2nd update all":tool_kind==TK_MY_APPS?"ENTER open | ALPHA details | 2nd store":tool_kind==TK_STORAGE?"ENTER details | CLEAR back":tool_kind>=TK_STORE?"ENTER details | 2nd apps | ALPHA sort":
             "ENTER select | Configure in dashboard";
         text_at(hint,10,211,COLOR_MUTED);
         char page[30];snprintf(page,sizeof page,"Page %u%s",(unsigned)tool_page+1,tool_more?" >":"");
@@ -1015,21 +1059,42 @@ static void draw_tools(void){
     }
 }
 static uint8_t hub_index(void){return screen==SCREEN_AI_HOME?1:screen==SCREEN_SETTINGS?2:0;}
-static void draw_home(void){
-    static const char *const names[3][6]={
-        {"AI Assistant","Camera","Device info","Settings","Power","Apps"},
-        {"Continue chat","New chat","Saved chats","Chat tools","AI settings","Usage & limits"},
-        {"Wi-Fi & Internet","Appearance","Software update","Advanced","Help","Connection"}
+static void hub_icon(uint8_t i,int x,int y,uint8_t color){
+    static const uint8_t glyphs[][8]={
+        {0x10,0x10,0x7c,0x38,0x7c,0x10,0x10,0},      // spark
+        {0x18,0x3c,0xff,0x81,0x99,0x99,0x81,0xff},   // camera
+        {0x00,0x66,0x66,0x00,0x66,0x66,0x00,0},     // apps
+        {0x18,0x24,0x7e,0x42,0x42,0x42,0x7e,0},      // store
+        {0x3c,0x42,0x02,0x1c,0x10,0x00,0x10,0},      // help
+        {0x18,0x5a,0x3c,0xe7,0xe7,0x3c,0x5a,0x18},   // settings
+        {0x18,0x18,0x5a,0x42,0x42,0x66,0x3c,0},      // power
+        {0xf0,0x90,0x94,0x9e,0x9f,0x94,0x90,0xf0},   // exit
+        {0x00,0x7e,0x81,0x3c,0x42,0x18,0x18,0},      // wi-fi
+        {0x3c,0x66,0xc3,0xc3,0xc3,0x7e,0x1c,0},      // theme
+        {0x18,0x3c,0x7e,0x18,0x18,0x18,0x7e,0},      // update
+        {0x7e,0x42,0x42,0x7e,0x42,0x5a,0x7e,0},      // storage
+        {0x3c,0x42,0x18,0x00,0x18,0x18,0x42,0x3c},   // device
+        {0x7e,0x42,0x5a,0x5a,0x42,0x7e,0x20,0},      // chat
     };
-    static const char *const titles[]={"Pi84 | Home","AI Assistant","Settings"};
-    uint8_t h=hub_index();
-    header(titles[h]);
-    for(uint8_t i=0;i<6;i++){
-        int x=9+154*(i%2),y=32+56*(i/2);
-        rounded(x,y,148,50,i==hub_tiles[h]?COLOR_INPUT:COLOR_AI);
-        if(i==hub_tiles[h]){outline(x,y,148,50,COLOR_HIGHLIGHT);rect(x+5,y+12,3,26,COLOR_FOCUS);}
+    for(uint8_t py=0;py<8;py++)for(uint8_t px=0;px<8;px++)if(glyphs[i][py]&(0x80>>px))rect(x+3*px,y+3*py,3,3,color);
+}
+static void draw_home(void){
+    static const char *const names[3][8]={
+        {"AI Assistant","Camera","Apps","App Store","Help","Settings","Power","Exit Pi84"},
+        {"Continue chat","New chat","Saved chats","Chat tools","AI settings","Usage & limits"},
+        {"Wi-Fi & Internet","Appearance","Software update","Advanced","Storage","Device info"}
+    };
+    static const uint8_t icons[3][8]={{0,1,2,3,4,5,6,7},{13,0,2,5,5,12},{8,9,10,5,11,12}};
+    uint8_t h=hub_index(),cols=h?2:4,total=h?6:8;
+    header("");
+    for(uint8_t i=0;i<total;i++){
+        int width=h?148:74,height=h?50:76,x=(h?9:5)+(h?154:78)*(i%cols),y=32+(h?56:82)*(i/cols);
+        rounded(x,y,width,height,i==hub_tiles[h]?COLOR_INPUT:COLOR_AI);
+        if(i==hub_tiles[h])outline(x,y,width,height,COLOR_HIGHLIGHT);
+        hub_icon(icons[h][i],x+(h?10:25),y+(h?12:9),i==hub_tiles[h]?COLOR_HIGHLIGHT:COLOR_FOCUS);
         const char *name=names[h][i];
-        text_at(name,x+74-(int)gfx_GetStringWidth(name)/2,y+21,COLOR_WHITE);
+        if(h)wrap_at(name,x+41,y+(gfx_GetStringWidth(name)>width-46?15:21),width-46,COLOR_WHITE,2);
+        else wrap_at(name,x+3,y+43,width-6,COLOR_WHITE,2);
     }
     if(notice[0])wrap_at(notice,10,201,300,COLOR_WARN,1);
     text_at(h?"Arrows select | ENTER open | CLEAR back":"ENTER open | MODE settings | CLEAR exit",8,224,COLOR_MUTED);
@@ -1092,6 +1157,7 @@ static void draw(void) {
         case SCREEN_LIVE:draw_live();break;
         case SCREEN_TOKEN:draw_token();break;
         case SCREEN_UPDATE:draw_update();break;
+        case SCREEN_HELP:draw_help();break;
         case SCREEN_GUIDE:case SCREEN_RELEASE_NOTES:draw_document();break;
         case SCREEN_THEME:draw_theme();break;
         case SCREEN_COLOR:draw_color();break;
@@ -1147,7 +1213,7 @@ static bool get_tools(uint8_t kind,uint16_t page){
     if(kind==TK_SEARCH){size_t n=strlen(tool_query);memcpy(b+3,tool_query,n);len+=n;}
     if(!begin(P_TOOL_LIST,b,len,JOB_TOOL))return false;
     app_phase=255;app_done=app_total=app_rate=0;
-    tool_kind=kind;app_mode=0;app_entry=false;tool_page=page;tool_count=tool_selection=tool_confirm=0;tool_more=false;tool_pending=0;
+    tool_kind=kind;app_mode=0;app_entry=false;app_nested=false;native_title[0]=0;row_icon_mask=0;tool_page=page;tool_count=tool_selection=tool_confirm=0;tool_more=false;tool_pending=0;
     tool_text[0]=0;screen=SCREEN_TOOLS;return true;
 }
 static bool tool_act(uint8_t action,const void *data,uint16_t n,job_t j){
@@ -1380,6 +1446,13 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
         if(kind==P_APP_VIEW&&tool_kind==TK_STORAGE_SUMMARY&&n==21&&data[0]==3){
             for(uint8_t i=0;i<5;i++)storage_mib[i]=read32(data+1+i*4);
             dirty=true;return;
+        }
+        if(kind==P_APP_VIEW&&(tool_kind==TK_GAME||tool_kind==TK_BLUETOOTH)&&n>=4&&n<=43&&data[0]==4&&data[1]<=1&&data[2]<=1){
+            app_mode=4;app_entry=data[1];app_nested=data[2];app_valid=false;copy_ascii(native_title,sizeof native_title,data+3,n-3);dirty=true;return;
+        }
+        if(kind==P_APP_VIEW&&tool_kind>=TK_STORE&&n==66&&data[0]==5&&data[1]<6){
+            for(uint8_t j=2;j<66;j++)if(data[j]>7)return;
+            memcpy(row_icons[data[1]],data+2,64);row_icon_mask|=1<<data[1];dirty=true;return;
         }
         if(kind==P_APP_VIEW&&(tool_kind==TK_GAME||tool_kind==TK_BLUETOOTH)&&n==2&&data[0]==2&&data[1]<=1){
             app_mode=2;app_entry=data[1];app_valid=false;dirty=true;return;
@@ -1681,7 +1754,7 @@ static void insert_char(char c) {
 static void send_input(void) {
     uint8_t data[INPUT_CAP+4];
     if(tool_edit==TE_APP){
-        if(input_len&&tool_act(TA_APP_INPUT,input,input_len,JOB_TOOL)){reset_input();screen=SCREEN_TOOLS;}
+        if(input_len&&tool_act(TA_APP_INPUT,input,input_len,JOB_TOOL)){reset_input();tool_edit=TE_NONE;screen=SCREEN_TOOLS;}
         return;
     }
     if(tool_edit==TE_THEME_NAME){
@@ -1794,7 +1867,7 @@ static void activate_menu(uint8_t action){
                 case MENU_TOKEN:draft=prefs;screen=SCREEN_TOKEN;break;
                 case MENU_USAGE:usage_loaded=false;if(begin(P_USAGE_GET,NULL,0,JOB_USAGE))screen=SCREEN_USAGE;break;
                 case MENU_UPDATE:rollback_request=false;update_auto_blocked=false;update_wait_restart=false;check_update(true);break;
-                case MENU_GUIDE:guide_topic=0;doc_scroll=0;screen=SCREEN_GUIDE;break;
+                case MENU_GUIDE:help_from_home=false;help_category=255;help_selection=help_top=0;screen=SCREEN_HELP;break;
                 case MENU_LATEST:doc_scroll=0;screen=SCREEN_RELEASE_NOTES;break;
                 default:break;
             }
@@ -1825,15 +1898,20 @@ static void press(kb_lkey_t key) {
     if(screen==SCREEN_HOME||screen==SCREEN_AI_HOME||screen==SCREEN_SETTINGS){
         if(job!=JOB_NONE)return;
         uint8_t h=hub_index(),*tile=&hub_tiles[h];
-        if(key==kb_KeyLeft)*tile=(*tile+5)%6;
-        else if(key==kb_KeyRight)*tile=(*tile+1)%6;
-        else if(key==kb_KeyUp)*tile=(*tile+4)%6;
-        else if(key==kb_KeyDown)*tile=(*tile+2)%6;
+        uint8_t total=h?6:8,cols=h?2:4;
+        if(key==kb_KeyLeft)*tile=(*tile+total-1)%total;
+        else if(key==kb_KeyRight)*tile=(*tile+1)%total;
+        else if(key==kb_KeyUp)*tile=(*tile+total-cols)%total;
+        else if(key==kb_KeyDown)*tile=(*tile+cols)%total;
         else if(key==kb_KeyClear){if(h)screen=SCREEN_HOME;else exiting=true;}
         else if(key==kb_KeyMode){screen=SCREEN_SETTINGS;menu_from_edit=false;}
         else if(key==kb_KeyEnter){
             uint8_t i=*tile;notice[0]=0;menu_from_edit=false;
-            if(h==2){open_group(i,SCREEN_SETTINGS);}
+            if(h==2){
+                if(i==4){menu_group=G_DIRECT;menu_parent=SCREEN_SETTINGS;activate_menu(MENU_STORAGE);}
+                else if(i==5){menu_group=G_DIRECT;menu_parent=SCREEN_SETTINGS;activate_menu(MENU_SYSTEM);}
+                else open_group(i,SCREEN_SETTINGS);
+            }
             else if(h==1){
                 if(i==0){screen=SCREEN_CHAT;standalone_camera=false;}
                 else if(i==3)open_group(G_TOOLS,SCREEN_AI_HOME);
@@ -1844,11 +1922,13 @@ static void press(kb_lkey_t key) {
                     activate_menu(i==1?MENU_NEW:i==2?MENU_SAVED:MENU_USAGE);
                 }
             }else if(i==0)screen=SCREEN_AI_HOME;
-            else if(i==3)screen=SCREEN_SETTINGS;
-            else if(i==5){if(pi_seen)get_tools(TK_STORE,0);else note("Connect your Pi first");}
+            else if(i==5)screen=SCREEN_SETTINGS;
+            else if(i==4){help_from_home=true;help_category=255;help_selection=help_top=0;screen=SCREEN_HELP;}
+            else if(i==7)exiting=true;
             else if(!pi_seen)note("Connect your Pi first");
-            else if(i==2){if(system_capable){system_home=true;screen=SCREEN_SYSTEM;system_loaded=false;request_system();}else note("Device info unavailable");}
-            else if(i==4){if(power_capable){power_home=true;screen=SCREEN_POWER;power_choice=0;}else note("Power unavailable");}
+            else if(i==2){get_tools(TK_MY_APPS,0);}
+            else if(i==3){get_tools(TK_STORE,0);}
+            else if(i==6){if(power_capable){power_home=true;screen=SCREEN_POWER;power_choice=0;}else note("Power unavailable");}
             else if(!platform_capable)note("Update Pi software first");
             else if(i==1){standalone_camera=true;saved_photo_view=photo_attached=false;screen=SCREEN_LIVE;live_valid=live_exit=live_shutter=false;last_live=clock()-CLOCKS_PER_SEC;}
         }
@@ -1932,8 +2012,11 @@ static void press(kb_lkey_t key) {
             else if(key==kb_KeyClear||key==kb_KeyMode)screen=SCREEN_SETTINGS;
             return;
         }
-        if((tool_kind==TK_GAME||tool_kind==TK_BLUETOOTH)&&app_mode==2){
-            if(key==kb_KeyClear||key==kb_KeyMode){if(tool_kind==TK_BLUETOOTH)screen=SCREEN_SETTINGS;else get_tools(app_origin,0);return;}
+        if((tool_kind==TK_GAME||tool_kind==TK_BLUETOOTH)&&(app_mode==2||app_mode==4)){
+            if(key==kb_KeyClear||key==kb_KeyMode){
+                if(app_mode==4&&app_nested){tool_act(TA_NATIVE_BACK,NULL,0,JOB_TOOL);return;}
+                if(tool_kind==TK_BLUETOOTH)screen=menu_leaf_back();else get_tools(app_origin,0);return;
+            }
             if(app_entry){if(key==kb_KeyEnter){open_edit();tool_edit=TE_APP;}return;}
             if(key==kb_KeyUp&&tool_selection)tool_selection--;
             else if(key==kb_KeyDown&&tool_selection+1<tool_count)tool_selection++;
@@ -1960,13 +2043,14 @@ static void press(kb_lkey_t key) {
             return;
         }
         if(tool_kind>=TK_STORE){
-            if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_HOME;return;}
-            if(key==kb_Key2nd){if(tool_kind==TK_UPDATES)tool_act(TA_APP_UPDATE_ALL,NULL,0,JOB_TOOL);else get_tools(tool_kind==TK_MY_APPS||tool_kind==TK_STORAGE?TK_STORE:TK_MY_APPS,0);return;}
-            if(key==kb_KeyAlpha){get_tools(tool_kind==TK_MY_APPS?TK_UPDATES:tool_kind==TK_UPDATES?TK_STORAGE_SUMMARY:tool_kind==TK_STORE?TK_POPULAR:tool_kind==TK_POPULAR?TK_RATED:tool_kind==TK_RATED?TK_NEWEST:tool_kind==TK_NEWEST?TK_VERIFIED:TK_STORE,0);return;}
-            if(key==kb_KeyEnter&&tool_selection<tool_count){
+            if(key==kb_KeyClear||key==kb_KeyMode){if(tool_kind==TK_STORAGE)get_tools(TK_STORAGE_SUMMARY,0);else screen=SCREEN_HOME;return;}
+            if(key==kb_Key2nd){if(tool_kind==TK_UPDATES)tool_act(TA_APP_UPDATE_ALL,NULL,0,JOB_TOOL);else if(tool_kind!=TK_STORAGE)get_tools(tool_kind==TK_MY_APPS?TK_STORE:TK_MY_APPS,0);return;}
+            if(key==kb_KeyAlpha&&tool_kind!=TK_MY_APPS){get_tools(tool_kind==TK_STORAGE?TK_STORAGE_SUMMARY:tool_kind==TK_UPDATES?TK_STORE:tool_kind==TK_STORE?TK_POPULAR:tool_kind==TK_POPULAR?TK_RATED:tool_kind==TK_RATED?TK_NEWEST:tool_kind==TK_NEWEST?TK_VERIFIED:TK_UPDATES,0);return;}
+            if((key==kb_KeyEnter||(key==kb_KeyAlpha&&tool_kind==TK_MY_APPS))&&tool_selection<tool_count){
                 uint8_t b[4];app_id=tool_rows[tool_selection].id;put32(b,app_id);
-                if(tool_act(TA_APP_DETAIL,b,4,JOB_TOOL)){
-                    app_origin=tool_kind;app_installed=tool_rows[tool_selection].aux<=2?(uint8_t)tool_rows[tool_selection].aux:0;tool_kind=TK_APP_DETAIL;app_valid=false;tool_text[0]=0;
+                bool direct=tool_kind==TK_MY_APPS&&key==kb_KeyEnter;
+                if(tool_act(direct?TA_APP_RUN:TA_APP_DETAIL,b,4,JOB_TOOL)){
+                    app_origin=tool_kind;app_installed=tool_rows[tool_selection].aux<=2?(uint8_t)tool_rows[tool_selection].aux:0;tool_kind=direct?TK_GAME:TK_APP_DETAIL;app_valid=false;app_mode=0;snprintf(native_title,sizeof native_title,"%s",tool_rows[tool_selection].title);tool_text[0]=0;
                 }
                 return;
             }
@@ -2069,7 +2153,7 @@ static void press(kb_lkey_t key) {
         }else if(key==kb_Key2nd){look_draft.font=look_draft.spacing=look_draft.scrollbar=look_draft.animation=1;look_draft.shape=look_draft.full=0;notice[0]=0;}
         else if(key==kb_KeyEnter)commit_look();
     } else if(screen==SCREEN_SYSTEM) {
-        if(key==kb_KeyClear||key==kb_KeyMode){screen=system_home?SCREEN_HOME:SCREEN_MENU;notice[0]=0;}
+        if(key==kb_KeyClear||key==kb_KeyMode){screen=system_home?SCREEN_HOME:menu_leaf_back();notice[0]=0;}
         else if(key==kb_KeyEnter&&job==JOB_NONE)request_system();
     } else if(screen==SCREEN_POWER) {
         if(key==kb_KeyClear||key==kb_KeyMode){screen=power_home?SCREEN_HOME:SCREEN_MENU;notice[0]=0;}
@@ -2092,12 +2176,20 @@ static void press(kb_lkey_t key) {
         }
     } else if(screen==SCREEN_POWER_RESULT) {
         if(key==kb_KeyClear||key==kb_KeyMode||key==kb_KeyEnter){screen=SCREEN_HOME;notice[0]=0;}
+    } else if(screen==SCREEN_HELP){
+        uint8_t total=help_category==255?guide_category_count():guide_category_size(help_category);
+        if(key==kb_KeyUp&&help_selection)help_selection--;
+        else if(key==kb_KeyDown&&help_selection+1<total)help_selection++;
+        else if(key==kb_KeyEnter&&help_selection<total){
+            if(help_category==255){help_category=help_selection;help_selection=help_top=0;}
+            else{guide_topic=guide_category_topic(help_category,help_selection);doc_scroll=0;screen=SCREEN_GUIDE;}
+        }else if(key==kb_KeyClear||key==kb_KeyMode){
+            if(help_category!=255){help_selection=help_category;help_category=255;help_top=0;}
+            else screen=help_from_home?SCREEN_HOME:SCREEN_MENU;
+        }
     } else if(screen==SCREEN_GUIDE||screen==SCREEN_RELEASE_NOTES) {
-        if(key==kb_KeyClear||key==kb_KeyMode){screen=SCREEN_MENU;doc_scroll=0;}
-        else if(screen==SCREEN_GUIDE&&(key==kb_KeyLeft||key==kb_KeyRight)){
-            if(key==kb_KeyLeft&&guide_topic){guide_topic--;doc_scroll=0;}
-            else if(key==kb_KeyRight&&guide_topic+1<guide_count()){guide_topic++;doc_scroll=0;}
-        }else if(key==kb_KeyUp||key==kb_KeyDown){
+        if(key==kb_KeyClear||key==kb_KeyMode){screen=screen==SCREEN_GUIDE?SCREEN_HELP:menu_leaf_back();doc_scroll=0;}
+        else if(key==kb_KeyUp||key==kb_KeyDown){
             doc_scroll=document_move(doc_scroll,key==kb_KeyUp?-1:1,document_max_scroll(document_body(),char_width));
         }
     } else if(screen==SCREEN_UPDATE) {
@@ -2200,7 +2292,7 @@ static void press(kb_lkey_t key) {
     } else if(screen==SCREEN_EDIT) {
         if(job==JOB_RENAME||job==JOB_TOOL)return;
         if(key==kb_KeyEnter) send_input();
-        else if(key==kb_KeyClear){if(photo_attached) drop_photo();screen=tool_edit==TE_APP?SCREEN_TOOLS:tool_edit==TE_THEME_NAME?SCREEN_THEME:tool_edit?SCREEN_MENU:rename_id?SCREEN_LIST:SCREEN_CHAT;tool_edit=0;rename_id=edit_id=0;edit_photo=false;}
+        else if(key==kb_KeyClear){if(photo_attached&&tool_edit!=TE_APP) drop_photo();screen=tool_edit==TE_APP?SCREEN_TOOLS:tool_edit==TE_THEME_NAME?SCREEN_THEME:tool_edit?SCREEN_MENU:rename_id?SCREEN_LIST:SCREEN_CHAT;tool_edit=0;rename_id=edit_id=0;edit_photo=false;}
         else if(key==kb_KeyMode&&!rename_id&&!edit_id&&!tool_edit){menu_from_edit=true;open_group(G_EDIT,SCREEN_EDIT);}
         else edit_key(key);
     }

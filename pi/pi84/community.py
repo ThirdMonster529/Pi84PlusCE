@@ -400,7 +400,7 @@ def store_for(session):
     return session.community
 
 STORE, MY_APPS, STORAGE, POPULAR, RATED, NEWEST, STORAGE_SUMMARY, BLUETOOTH, VERIFIED, UPDATES = 9,10,11,14,15,16,17,18,19,20
-DETAIL, INSTALL, RUN, REMOVE, MOVE, SELECT, INPUT, REMOVE_DATA, UPDATE_ALL = 9,10,11,12,13,14,15,16,17
+DETAIL, INSTALL, RUN, REMOVE, MOVE, SELECT, INPUT, REMOVE_DATA, UPDATE_ALL, NATIVE_BACK = 9,10,11,12,13,14,15,16,17,18
 
 def progress_for(session,frame,cancel):
     # Older calculators ignore these frames; avoid extra traffic to them.
@@ -416,6 +416,9 @@ def finish_animation(start,cancel,progress,enabled):
 
 def modern(session):
     return bool(getattr(session,"reported_slot",None) and session.reported_slot[1]>=0x700)
+
+def native_wire(session):
+    return bool(getattr(session,"reported_slot",None) and session.reported_slot[1]>=0x701)
 
 def size_of(item):
     return item.get("size",0) if item.get("sdk")==2 else len(encode(item))
@@ -441,7 +444,12 @@ def storage_summary(store):
 
 def render_screen(session,frame,cancel):
     title,body,buttons,entry=session.app_game.view()
-    session.emit(p.APP_VIEW,frame.request,bytes([2,int(entry)]),cancel)
+    if native_wire(session) and isinstance(session.app_game,official_apps.Official):
+        g=session.app_game
+        nested=bool(g.pending or g.confirm or g.result is not None or g.list_kind)
+        session.emit(p.APP_VIEW,frame.request,bytes([4,int(entry),int(nested)])+g.name.encode("ascii","replace")[:40],cancel)
+    else:
+        session.emit(p.APP_VIEW,frame.request,bytes([2,int(entry)]),cancel)
     session.emit(p.TOOL_BEGIN,frame.request,struct.pack("<BHB",13,0,0),cancel)
     for i,label in enumerate(buttons):
         session.emit(p.TOOL_ROW,frame.request,struct.pack("<II",i,0)+str(label).encode("ascii","replace")[:40],cancel)
@@ -466,9 +474,9 @@ def panel(session,frame,cancel,kind,page):
     if kind==STORAGE:progress(STORAGE_SCAN)
     installed=store.all_installed() if modern(session) else store.installed()
     is_store=kind in (STORE,POPULAR,RATED,NEWEST,VERIFIED,UPDATES)
-    if is_store:
+    if is_store and kind!=VERIFIED:
         store.refresh(progress,cancel,force=page==0 and kind==STORE)
-        if modern(session) and page==0 and kind!=VERIFIED:store.refresh_v2(progress,cancel)
+        if modern(session) and page==0:store.refresh_v2(progress,cancel)
     catalog=store.all_catalog() if modern(session) else store.catalog
     rows=list(catalog.values()) if is_store else list(installed.values())
     if kind==VERIFIED:rows=[i for i in rows if i.get("source")=="official"]
@@ -482,26 +490,44 @@ def panel(session,frame,cancel,kind,page):
     for i,item in enumerate(rows[start:start+6],start+1):
         stats=store.stats.get(item["id"],(0,0,0,0));old=installed.get(item["id"])
         state=2 if old and old["version"]<item["version"] else int(old is not None)
-        if kind==MY_APPS and item["id"] in catalog and catalog[item["id"]]["version"]>item["version"]:
-            state=2;session.app_rows[i]=catalog[item["id"]]
+        # Installed apps always launch the exact locally verified version.
+        # Updates are reviewed in the separate store updates panel.
+        if kind==MY_APPS:state=1
         status=f"{size_of(item)} B" if kind==STORAGE else f"{stats[0]} DL" if kind==POPULAR else f"{stats[2]:.1f} stars ({stats[1]})" if kind==RATED else ("Update available" if state==2 else "Installed" if state else "Free")
         if item.get("source")=="official":status="Verified | "+status
         elif item.get("source")=="developer":status="Local dev | "+status
         session.emit(p.TOOL_ROW,frame.request,struct.pack("<II",i,state)+(item["name"]+"\n"+status+" | "+item["description"]).encode("ascii")[:118],cancel)
+        if native_wire(session):
+            session.emit(p.APP_VIEW,frame.request,bytes([5,i-start-1,*[int(v) for v in "".join(item["icon"])]]),cancel)
 
 def action(session,frame,cancel,kind,data):
     store=store_for(session);req=frame.request
     progress,enabled=progress_for(session,frame,cancel);started=time.monotonic()
-    if kind in (SELECT,INPUT):
+    if kind in (SELECT,INPUT,NATIVE_BACK):
         game=getattr(session,"app_game",None)
-        if not modern(session) or not isinstance(game,(sdk2.Screen,official_apps.Official)):raise ValueError("No SDK 2 app running")
+        if not modern(session) or not isinstance(game,(sdk2.Screen,official_apps.Official)):raise ValueError("No app running")
+        if kind==NATIVE_BACK:
+            if data or not native_wire(session) or not isinstance(game,official_apps.Official):raise ValueError("Invalid native navigation")
+            game.back();render_screen(session,frame,cancel);return
         try:
             if kind==SELECT:
                 if len(data)!=1:raise ValueError("Invalid selection")
                 game.select(data[0])
             else:game.input(data.decode("ascii"))
-        except ValueError:raise
-        except Exception:raise ValueError("App request failed. Check its setup and connection.") from None
+        except Exception as exc:
+            if not isinstance(game,official_apps.Official):raise ValueError("App request failed") from None
+            # Keep trusted native errors visible without including provider responses,
+            # contact details, mail credentials or arbitrary exception strings.
+            from .mail_client import MailError
+            message=str(exc) if isinstance(exc,(official_apps.AppError,MailError)) else (
+                {"messages":"Check phone selection, Bluetooth permissions and input. Check phone before retrying.",
+                 "contacts":"Phone contacts unavailable. Check pairing and Sync Contacts.",
+                 "bluetooth":"Bluetooth unavailable. See Help > Connections.",
+                 "email":"Mail unavailable. Check Local dashboard setup and Wi-Fi.",
+                 "chess":"Chess request rejected. Check account, game and move.",
+                 "home":"Device request failed. Verify HTTPS, token and permitted entity.",
+                 "weather":"Weather unavailable. Check Wi-Fi and city."}.get(game.id,"App request failed. See Help & Setup."))
+            game.back();game.result=message
         render_screen(session,frame,cancel);return
     if kind==UPDATE_ALL:
         if data or not modern(session):raise ValueError("Invalid update request")

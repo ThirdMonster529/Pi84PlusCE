@@ -170,5 +170,5 @@ class WireTests(unittest.TestCase):
                 link.send(p.GRAPH,4,b"x")
                 self.assertIn(b"Unknown command",link.receive(p.ERROR,4).payload)
                 link.send(p.TOOL_LIST,5,struct.pack("<BH",9,0)+b"query")
-                self.assertIn(b"Invalid calculator request",link.receive(p.ERROR,5).payload)
+                self.assertIn(b"App or tool request rejected",link.receive(p.ERROR,5).payload)
 if __name__=="__main__":unittest.main()

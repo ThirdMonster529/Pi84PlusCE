@@ -2,6 +2,6 @@
 #ifndef PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_DATE "2026-12-26"
-#define PI84_PREVIOUS_VERSION "0.6.2"
-#define PI84_RELEASE_CHANGES "- SDK 2 adds declarative app screens, buttons, text input, private data and controlled online requests. SDK 1 games remain supported.\n\n- App storage uses a 5 MB default allocation and keeps 500 MB free. Updates replace packages without deleting app data.\n\n- Developer packages use local signatures and a separate installation namespace. Official apps use firmware-owned handlers.\n\n- Weather, Wikipedia, phone messages and contacts, online chess, email and smart home clients require compatible services and setup. Bluetooth phone capabilities depend on your device."
+#define PI84_PREVIOUS_VERSION "0.7.0"
+#define PI84_RELEASE_CHANGES "- Home: separate Apps and App Store, Help, icons and breadcrumb paths. Settings has Storage and Device info directly.\n\n- Native Messages and Contacts show actionable errors, selectable phone and entries, confirm sends. Email account setup lives in the private HTTPS dashboard; read, compose and reply.\n\n- Offline categorized help; improved dashboard with app setup, storage and documentation. Official Wikipedia removed; existing community SDK remains compatible.\n\n- App launcher is local, and package signatures, owner approvals, private app storage and signed OTA verification are unchanged."
 #endif

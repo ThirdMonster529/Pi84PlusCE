@@ -98,7 +98,7 @@ class Bluez:
                 self.call("/org/bluez/obex", OBEX + ".Client1", "RemoveSession",
                           self.dbus.ObjectPath(path), signature="o", timeout=5)
             except Exception:
-                print("Warning: OBEX session cleanup failed; restart the lab before retrying.")
+                pass  # Never corrupt the helper JSON response with diagnostic stdout.
 
     def folders(self, path):
         return [str(f.get("Name", "")) for f in self.call(

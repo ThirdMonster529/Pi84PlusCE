@@ -1,9 +1,10 @@
-# Pi84 0.7.0 — SDK 2, Store and Storage
+# Pi84 0.7.1 — Native Apps and Navigation
 
-- SDK 2 adds restricted declarative screens, buttons, user input, private data, text assets and fixed public-service operations; existing SDK 1 games are supported.
-- 5 MB standard package, owner-approved requests up to 10 MB and a 500 MB free-space guard; no fixed installed-app count.
-- Local developer signatures, in-place signed community updates, data retention and owner-review workflows.
-- First-party Weather, Wikipedia, Messages, Contacts, Email, Online Chess and Smart Home handlers; see docs/V070.md for current capability and physical-test requirements.
-- Firmware OTA signature verification and rollback policy remain unchanged.
+- Eight Home tiles with icons; installed Apps open without reaching the App Store.
+- Categorized offline Help, direct Storage and Device info under Settings and contextual breadcrumb paths.
+- Native Messages, Contacts and Email with selectable entries, confirmations and app-specific errors.
+- Owner-only HTTPS dashboard setup for email, Home Assistant and Lichess; storage and Help panels.
+- Retire the official Wikipedia listing; keep the restricted SDK2 Wikipedia broker for existing community apps.
+- Existing signed OTA, rollback, app signing, storage allocation and developer isolation remain unchanged.
 
-Candidate: verify physical calculator and Pi behavior before official release. Bluetooth dependencies may need installation on OTA-upgraded Pis.
+Candidate: test on physical calculator and Pi before publishing. See docs/V071.md. No automatic retry of uncertain communications.

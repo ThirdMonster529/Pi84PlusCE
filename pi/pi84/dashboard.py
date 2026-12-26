@@ -12,12 +12,13 @@ import threading
 import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, urlencode
-from . import __version__, providers, groq, system_info, appearance
+from . import __version__, providers, groq, system_info, appearance, community, app_setup
 from .history import History, MAX_ID
 
 CSS="""*{box-sizing:border-box}body{margin:0;background:#0b1420;color:#edf4fa;font:15px system-ui,sans-serif}header,main{max-width:1020px;margin:auto;padding:20px}header{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid #263b50}a{color:#8dded9;text-decoration:none}nav{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:18px}nav a,button,.btn{padding:10px 14px;background:#1c3445;border:1px solid #39576b;border-radius:8px;color:#e5f9f8;font:inherit;display:inline-block}button{cursor:pointer}button.primary,.primary{background:#83dfce;color:#102a32;border:0;font-weight:700}h1{margin:0;font-size:26px}h2{font-size:19px;margin:0 0 14px}h3{font-size:16px}p{line-height:1.5}small,.muted{color:#9db0bf}section,article{background:#142331;border:1px solid #2b4050;border-radius:12px;padding:18px;margin:0 0 14px}label{display:block;margin:12px 0 5px;font-weight:600}input,textarea,select{width:100%;max-width:100%;padding:11px;border:1px solid #496275;background:#0b1722;color:#f1f5f8;border-radius:7px;font:inherit}input[type=checkbox]{width:auto}textarea{min-height:100px;resize:vertical}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.grid section{margin:0}.value{font-size:24px;font-weight:650;overflow-wrap:anywhere}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.row>*{max-width:100%}.row input{flex:1;min-width:120px}.msg{white-space:pre-wrap;overflow-wrap:anywhere;max-width:88%;padding:12px;border-radius:10px;background:#1f3546;margin-bottom:12px}.user{margin-left:auto;background:#294943}.error{color:#ffc4af}.ok{color:#9be8c6}img{width:100%;max-height:420px;object-fit:contain;background:#09121b;border-radius:6px}pre{white-space:pre-wrap;overflow-wrap:anywhere}form{margin:10px 0}button{margin-top:8px}@media(max-width:600px){header,main{padding:14px}nav a{padding:8px}.msg{max-width:100%}}"""
+CSS+=".storagebar{display:flex;height:22px;border-radius:7px;overflow:hidden;background:#243647;margin:14px 0}.storagebar span{min-width:0}.swatch{display:inline-block;width:13px;height:13px;border-radius:3px;margin-right:8px}.setup-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px}.setup-grid section{margin:0}.appgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.appgrid article{margin:0}.pixelicon{width:40px;height:40px;image-rendering:pixelated;display:inline-grid;grid-template-columns:repeat(8,5px);grid-template-rows:repeat(8,5px);margin-bottom:8px}.pixelicon b{display:block}.formnote{font-size:13px;color:#9db0bf}"
 MAX_PIN_ATTEMPTS=5
-TABS=(("","Overview"),("chats","Conversations"),("photos","Photos"),("favorites","Favorites"),("providers","AI providers"),("preferences","Preferences"),("appearance","Appearance"),("wifi","Wi-Fi"))
+TABS=(("","Overview"),("chats","Conversations"),("photos","Photos"),("favorites","Favorites"),("providers","AI providers"),("preferences","Preferences"),("appearance","Appearance"),("wifi","Wi-Fi"),("apps","Official apps"),("storage","Storage"),("help","Help"))
 def esc(x):return html.escape(str(x),quote=True)
 def url(path,**params):return "/"+path+("?" + urlencode(params) if params else "")
 def button(label,cls=""):return f'<button class="{cls}" type="submit">{esc(label)}</button>'
@@ -194,6 +195,15 @@ class Dashboard:
 
     def action(self,action,f):
         if (self.cfg.path.parent/"ota-pending.json").exists():raise ValueError("Wait for update probation to finish.")
+        if action=="app_setup":
+            app=f.get("app","")
+            if app not in ("email","home","chess"):raise ValueError("Unknown official app")
+            app_setup.save(self.cfg.path.parent,app,f)
+            return "apps",{},"Setup saved on this Pi. Reopen the calculator app to connect."
+        if action=="app_forget":
+            if f.get("confirm")!="1":raise ValueError("Confirm forgetting credentials")
+            app_setup.forget(self.cfg.path.parent,f.get("app",""))
+            return "apps",{},"Credentials removed."
         if action in ("appearance","theme_save","theme_delete"):
             appearance.update(self.cfg.path.parent,action,f)
             return "appearance",{},"Appearance saved on Pi. On calculator: Themes, press - twice to load."
@@ -283,6 +293,12 @@ class Dashboard:
             body=f'<input type="hidden" name="provider" value="{selected}">'+(field("API base URL","base",entry.base,extra='maxlength="240" required') if selected=="compatible" else f'<p>{esc(entry.base)}</p>')+field("Model ID","model",entry.model,extra='maxlength="120" list="models" required')+f'<datalist id="models">{opts}</datalist>'+field("API key (blank keeps saved key)","key",typ="password",extra='maxlength="400" autocomplete="new-password"')+(check("Forget saved key","clear_key") if selected=="compatible" else "")+(check("This model supports image inputs","vision",entry.vision) if selected!="groq" else "<small>Qwen supports photos; GPT-OSS is text only.</small>")+button("Save and select","primary")
             b+=f'<section><h2>{esc(entry.label)}</h2>'+form(csrf,"provider",body)+form(csrf,"models",f'<input type="hidden" name="provider" value="{selected}">'+button("Load available model IDs"))+'<small>For a compatible server on your own LAN, an HTTP private IP can be used without a secret. Internet endpoints require HTTPS. Provider terms and billing apply. Photos are sent only when submitted.</small></section>'
             return b
+        if path=="apps":
+            return official_page(self.cfg.path.parent,csrf)
+        if path=="storage":
+            return storage_page(self.cfg.path.parent,page)
+        if path=="help":
+            return help_page()
         if path=="appearance":
             return appearance_page(self.cfg.path.parent,csrf)
         if path=="preferences":
@@ -296,6 +312,37 @@ class Dashboard:
             for uuid,name in self.network.saved_wifi():b+=form(csrf,"wifi",f'<input type="hidden" name="uuid" value="{esc(uuid)}"><strong>{esc(name)}</strong>'+check("Confirm switch (disconnects dashboard)","confirm")+button("Connect"))
             return b+'</section>'
         raise ValueError("Unknown dashboard page.")
+
+def app_icon(row):
+    colors=("#142331","#34495e","#74a8c4","#38a1e0","#8b9ac5","#edb15c","#eef4fa","#354451")
+    return '<span class="pixelicon" aria-hidden="true">'+''.join(f'<b style="background:{colors[int(c)]}"></b>' for c in "".join(row["icon"]))+'</span>'
+
+def storage_page(root,page):
+    store=community.Store(root)
+    total,*values=community.storage_summary(store)
+    colors=("#d79e55","#4aa7e0","#55c69a","#43576b")
+    labels=("Linux and other","App packages","App data","Available")
+    bar='<div class="storagebar" aria-label="Storage use">'+''.join(f'<span style="width:{x/max(1,total)*100:.4f}%;background:{c}"></span>' for x,c in zip(values,colors))+'</div>'
+    legend=''.join(f'<p><span class="swatch" style="background:{c}"></span>{esc(label)}: {x/1048576:.1f} MiB</p>' for x,c,label in zip(values,colors,labels))
+    rows=sorted(store.all_installed().values(),key=lambda r:(-community.size_of(r),r["name"]))
+    cards=''.join(f'<article>{app_icon(row)}<h3>{esc(row["name"])}</h3><p>{community.size_of(row)/1024:.1f} KiB package</p><small>{esc(row.get("source","SDK 1"))} · v{row["version"]}</small></article>' for row in rows[page*20:(page+1)*20])
+    return f'<section><h2>Storage</h2><p class="value">{values[-1]/1048576:.0f} MiB free</p>{bar}{legend}<small>Pi84 reserves 500 MB for Linux and updates. System/other includes non-Pi84 files; sizes represent allocated disk blocks.</small></section><h2>Installed apps ({len(rows)})</h2><div class="appgrid">{cards or "<p>No installed apps.</p>"}</div>'+paging("storage",page,(page+1)*20<len(rows))+'<p>Use calculator Apps or Settings / Storage to remove apps and optionally retain their saved data.</p>'
+
+def official_page(root,csrf):
+    def saved(app):
+        try:return app_setup.read(root,app)
+        except (OSError,ValueError):return {}
+    email,home,chess,phone=(saved(x) for x in ("email","home","chess","phone"))
+    def hidden(app):return f'<input name="app" type="hidden" value="{app}">'
+    def remove(app):return form(csrf,"app_forget",hidden(app)+check("Confirm removal of credentials","confirm")+button("Forget"))
+    options="".join(f'<option value="{key}" {"selected" if email.get("provider","other")==key else ""}>{esc(v[0])}</option>' for key,v in app_setup.EMAIL_PROVIDERS.items())
+    mail=hidden("email")+f'<label>Provider<select name="provider">{options}</select></label>'+field("Email address","username",email.get("username",""),extra='maxlength="256" required')+field("App-specific password (blank keeps same account secret)","password",typ="password",extra='autocomplete="new-password" maxlength="512"')+field("Custom IMAP host (Other only)","host",email.get("host",""),extra='maxlength="253"')+field("Custom SMTP host (Other only)","smtp",email.get("smtp",""),extra='maxlength="253"')+field("Custom SMTP TLS port (Other only)","port",email.get("port",587),extra='maxlength="3"')+button("Save email setup","primary")
+    h=hidden("home")+field("Trusted HTTPS origin","url",home.get("url",""),extra='maxlength="240" required')+field("Access token (blank keeps saved token at same origin)","token",typ="password",extra='autocomplete="new-password" maxlength="4096"')+field("Allowed light/switch entity IDs","entities",", ".join(home.get("entities",[])),extra='maxlength="1000" required')+button("Save Home Assistant","primary")
+    ch=hidden("chess")+field("Lichess personal access token (board:play)","token",typ="password",extra='autocomplete="new-password" maxlength="256"')+button("Save Lichess","primary")
+    return '<section><h2>Official app setup</h2><p>Configure credentials here rather than typing them on the calculator. Secrets remain on this Pi, never appear in SDK apps or Cloudflare and are never echoed in this dashboard.</p><small>Account credentials are saved in owner-only files, not encrypted at rest. Use only a private, verified HTTPS session. Close it from the calculator when finished.</small></section><div class="setup-grid">'+f'<section><h2>Email</h2><p>{"Account configured" if email else "Not configured"}. Use an app-specific password from your provider. Gmail availability depends on account policy; Outlook OAuth is not implemented.</p><p><a href="https://support.apple.com/en-us/102525">iCloud setup instructions</a> · <a href="https://support.google.com/accounts/answer/185833">Google app passwords</a> · <a href="https://help.yahoo.com/kb/imap-settings-sln4075.html">Yahoo settings</a></p>'+form(csrf,"app_setup",mail)+(remove("email") if email else "")+'</section>'+f'<section><h2>Smart Home</h2><p>{"Configured" if home else "Not configured"}. Only listed switch and light entities are permitted.</p>'+form(csrf,"app_setup",h)+(remove("home") if home else "")+'</section>'+f'<section><h2>Online Chess</h2><p>{"Configured" if chess else "Not configured"}. Start a compatible game on Lichess first. No engine assistance.</p><p><a href="https://lichess.org/account/oauth/token">Create a token</a></p>'+form(csrf,"app_setup",ch)+(remove("chess") if chess else "")+'</section>'+f'<section><h2>Messages and Contacts</h2><p>{"Paired phone selected" if phone else "No phone selected"}. Use calculator Bluetooth settings to choose a paired device.</p><p>Enable Show Notifications, Sync Contacts and Retry as SMS Text Message on iPhone. RCS and Android remain unverified.</p><a class="btn" href="/help">Setup guide</a>'+(remove("phone") if phone else "")+'</section></div>'
+
+def help_page():
+    return '<section><h2>Help &amp; setup</h2><p>These guides are available on the calculator offline as well. See the <a href="https://pi84-website.pages.dev/">full product guide</a>.</p></section>'+''.join(f'<section><h2>{esc(title)}</h2><p>{esc(body)}</p></section>' for title,body in app_setup.GUIDES.values())+'<section><h2>Apps and storage</h2><p>Home / Apps opens installed apps from local storage, independent of the online catalog. App Store browses, installs and updates apps. Settings / Storage shows usage; keep at least 500 MB free. App updates preserve data.</p><h2>Developer testing</h2><p>Use the online Developer Studio to sign your development package, then follow its SCP and local installation instructions. Developer apps cannot publish to other devices or alter official OTA trust.</p></section>'
 
 def preferred_models(provider):
     if provider=="groq":return (providers.preferences.GPT,providers.preferences.QWEN)

@@ -1,3 +1,11 @@
+## 0.7.1 — Native apps and navigation (candidate)
+
+- Dedicated Home Apps launcher and App Store, app-specific icons and menu breadcrumbs.
+- Help moved to a categorized offline Home app; Storage and Device info are directly under Settings. Wi-Fi and Bluetooth remain under Wi-Fi & Internet.
+- Native first-party Bluetooth Messages/Contacts, Email compose/reply and clearer setup errors; no new native privileges for community or developer apps.
+- Private dashboard setup for Email, Home Assistant and Lichess; storage and help panels. Retire official Wikipedia listing; existing SDK 2 Wikipedia service remains compatible.
+- Both calculator slots remain within the 60,000-byte OTA cap. Signing and approval protections unchanged.
+
 ## 0.7.0 — SDK 2 and App Store platform (candidate)
 
 - Bounded declarative pages, buttons, user input, text assets, private data and fixed public service brokers; SDK 1 games remain supported.
