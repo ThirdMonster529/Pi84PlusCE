@@ -71,9 +71,11 @@ class ConsentWireTests(unittest.TestCase):
                 self.assertEqual(link.receive(p.UPDATE_NONE,request).payload,b"")
                 with self.assertRaises(AssertionError):link.receive(p.UPDATE_BEGIN,request,.15)
             link.send(p.UPDATE_CHECK,12,struct.pack("<BIB",0,0x403,3))
-            header=link.receive(p.UPDATE_BEGIN,12).payload
-            self.assertEqual(struct.unpack("<BIHI",header)[:2],(1,VERSION))
-            link.send(p.UPDATE_ACK,12,b"\x03test cancel")
+            self.assertIn(b"Install new P84UPD",link.receive(p.UPDATE_NONE,12).payload)
+            link.send(p.UPDATE_CHECK,13,struct.pack("<BIB",0,0x403,19))
+            header=link.receive(p.UPDATE_BEGIN,13).payload
+            self.assertEqual(struct.unpack("<BIHI",header)[:2],(0,VERSION))
+            link.send(p.UPDATE_ACK,13,b"\x03test cancel")
     def test_legacy_running_report_suppresses_automatic_transfer(self):
         with tempfile.TemporaryDirectory() as d, PTY(d) as link, patch.object(remote_update,"check",return_value=("current",None)):
             link.send(p.UPDATE_REPORT,0,calc_ota.REPORT.pack(0,0x401,0,0,0))
@@ -82,5 +84,7 @@ class ConsentWireTests(unittest.TestCase):
             self.assertEqual(link.receive(p.UPDATE_NONE,9).payload,b"")
             with self.assertRaises(AssertionError):link.receive(p.UPDATE_BEGIN,9,.15)
             link.send(p.UPDATE_CHECK,10,struct.pack("<BIB",0,0x401,3))
-            self.assertEqual(struct.unpack("<BIHI",link.receive(p.UPDATE_BEGIN,10).payload)[:2],(1,VERSION))
-            link.send(p.UPDATE_ACK,10,b"\x03test cancel")
+            self.assertIn(b"Install new P84UPD",link.receive(p.UPDATE_NONE,10).payload)
+            link.send(p.UPDATE_CHECK,11,struct.pack("<BIB",0,0x401,19))
+            self.assertEqual(struct.unpack("<BIHI",link.receive(p.UPDATE_BEGIN,11).payload)[:2],(0,VERSION))
+            link.send(p.UPDATE_ACK,11,b"\x03test cancel")

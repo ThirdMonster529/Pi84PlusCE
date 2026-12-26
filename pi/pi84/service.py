@@ -230,7 +230,8 @@ class Session:
                     # guidance as an update offer. Explicit updater requests
                     # receive the user-facing one-time installation message.
                     flags=frame.payload[5] if len(frame.payload)==6 else 1
-                    detail=b"" if flags&4 else b"Install new P84UPD for v0.6.0."
+                    reported=struct.unpack_from("<BI",frame.payload)
+                    detail=b"" if flags&4 or (not flags&2 and self.reported_slot==reported) else b"Install new P84UPD for v0.6.0."
                     self.emit(p.UPDATE_NONE,req,detail,cancel);return
             slot, running = struct.unpack_from("<BI",frame.payload)
             modern = len(frame.payload)>=6

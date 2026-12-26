@@ -35,6 +35,7 @@ class UpdaterTests(unittest.TestCase):
         signatures={
             "rx_init":([c.POINTER(Receiver),c.c_uint8,c.c_uint32],None),
             "rx_begin":([c.POINTER(Receiver),c.c_char_p,c.c_uint16],c.c_int),
+            "rx_begin_single":([c.POINTER(Receiver),c.c_char_p,c.c_uint16,c.c_uint32],c.c_int),
             "rx_chunk":([c.POINTER(Receiver),c.c_char_p,c.c_uint16],c.c_int),
             "rx_verify":([c.POINTER(Receiver)],c.c_int),
             "rx_commit":([c.POINTER(Receiver)],c.c_uint8),
@@ -52,7 +53,10 @@ class UpdaterTests(unittest.TestCase):
         }
         for name,(args,result) in signatures.items():
             f=getattr(cls.lib,name);f.argtypes=args;f.restype=result
-        cls.raw=ti_payload((ROOT/"release/P84B.8xp").read_bytes(),1)
+        # Legacy receiver remains bounded at 48k; test its state machine
+        # with a valid native token and deterministic old-size payload.
+        cls.raw=b"\xef\x7b"+bytes(range(256))*180
+        cls.single_raw=ti_payload((ROOT/"release/P84A.8xp").read_bytes(),0)
     @classmethod
     def tearDownClass(cls):cls.temp.cleanup()
     def setUp(self):
@@ -100,16 +104,15 @@ class UpdaterTests(unittest.TestCase):
         self.assertFalse(self.lib.slot_read(1,c.byref(Record())))
         self.assert_source()
     def test_full_real_payload_over_pty(self):
-        # Exercise the previous deployed version, not just a much older client.
-        self.lib.rx_init(c.byref(self.r),0,PREVIOUS)
-        self.source=self.put(0,PREVIOUS,b"\xef\x7bsource")
+        self.lib.rx_init(c.byref(self.r),2,PREVIOUS)
+        previous=self.put(1,PREVIOUS,b"\xef\x7bsource")
         with tempfile.TemporaryDirectory() as d, PTY(d) as link:
-            link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,PREVIOUS,1))
+            link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",1,PREVIOUS,17))
             header=link.receive(p.UPDATE_BEGIN,9).payload
-            self.assertEqual(self.begin(header),0)
+            self.assertEqual(self.lib.rx_begin_single(c.byref(self.r),header,len(header),0),0)
             self.assertEqual(self.lib.rx_commit(c.byref(self.r)),3)
             link.ack(calc_ota.ACK_BEGIN)
-            while self.r.received<len(self.raw):
+            while self.r.received<len(self.single_raw):
                 data=link.receive(p.UPDATE_DATA,9).payload
                 self.assertEqual(self.chunk(data),0)
                 link.ack(calc_ota.ACK_CHUNK,self.r.received)
@@ -119,9 +122,10 @@ class UpdaterTests(unittest.TestCase):
             link.receive(p.UPDATE_READY,9)
             self.assertEqual(self.lib.rx_commit(c.byref(self.r)),2)
             self.lib.rx_abort(c.byref(self.r))
-            self.assertTrue(self.lib.slot_read(1,c.byref(Record())))
-            self.assertTrue(self.lib.slot_check(1,c.byref(self.r.offer)))
-            self.assert_source()
+            self.assertTrue(self.lib.slot_read(0,c.byref(Record())))
+            self.assertTrue(self.lib.slot_check(0,c.byref(self.r.offer)))
+            # Legacy B is not erased during transfer; new app cleans it after launch.
+            self.assertTrue(self.lib.slot_check(1,c.byref(previous)))
     def test_handoff_consumed_once(self):
         self.assertFalse(self.lib.updater_request(0,0x401,True))
         h=self.lib.ti_OpenVar(b"P84UPD",b"w",6);self.lib.ti_Write(b"\xef\x7bupdater",1,9,h);self.lib.ti_Close(h)
@@ -135,14 +139,14 @@ class UpdaterTests(unittest.TestCase):
     def test_probe_without_transfer_and_pending(self):
         with tempfile.TemporaryDirectory() as d, PTY(d) as link:
             self.assertTrue(link.receive(p.FEATURES,0).payload[0]&16)
-            link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,0x401,13))
+            link.send(p.UPDATE_CHECK,9,struct.pack("<BIB",0,0x401,29))
             self.assertEqual(link.receive(p.UPDATE_NONE,9).payload,b"OFFER"+struct.pack("<I",VERSION))
             with self.assertRaises(AssertionError):link.receive(p.UPDATE_BEGIN,9,.15)
-            link.send(p.UPDATE_CHECK,10,struct.pack("<BIB",0,VERSION,13))
+            link.send(p.UPDATE_CHECK,10,struct.pack("<BIB",0,VERSION,29))
             self.assertEqual(link.receive(p.UPDATE_NONE,10).payload,b"")
             with patch.object(update_assets,"PENDING",Path(d)/"pending"):
                 update_assets.PENDING.touch()
-                link.send(p.UPDATE_CHECK,11,struct.pack("<BIB",0,0x401,13))
+                link.send(p.UPDATE_CHECK,11,struct.pack("<BIB",0,0x401,29))
                 self.assertEqual(link.receive(p.UPDATE_NONE,11).payload,b"WAIT")
     def test_updater_bundle(self):
         data=base64.b64decode(UPDATER)
