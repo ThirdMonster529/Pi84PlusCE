@@ -8,6 +8,7 @@ typedef struct {
 } receiver;
 void rx_init(receiver *r,uint8_t source,uint32_t version);
 rx_result rx_begin(receiver *r,const uint8_t *data,uint16_t size);
+rx_result rx_begin_single(receiver *r,const uint8_t *data,uint16_t size,uint32_t requested);
 rx_result rx_chunk(receiver *r,const uint8_t *data,uint16_t size);
 rx_result rx_verify(receiver *r);
 uint8_t rx_commit(receiver *r);

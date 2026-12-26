@@ -8,14 +8,16 @@ import time
 import struct
 import subprocess
 import sqlite3
+from pathlib import Path
 
 import serial
 from serial.tools import list_ports
 
-from . import appearance, auto_ota
+from . import appearance, auto_ota, recovery
 from . import protocol as p
 from . import camera, groq, update_assets, preferences, calc_ota, remote_update, system_info, providers, tools_panel, terminal as ssh_terminal
 from . import __version__
+from .release_format import version_number
 from .history import History, LIST_SIZE
 
 LOG = logging.getLogger("pi84.usb")
@@ -212,10 +214,22 @@ class Session:
         """Legacy clients are supported, but only negotiated clients ACK each write."""
         req=frame.request
         try:
-            result = update_assets.get_update(frame.payload)
+            single = len(frame.payload)>=6 and frame.payload[5] in (17,19,29,33,35)
+            if single:
+                if update_assets.PENDING.exists():
+                    self.emit(p.UPDATE_NONE,req,b"WAIT",cancel);return
+                result = recovery.offer(frame.payload,Path(__file__).resolve().parents[1])
+                if isinstance(result,bytes):
+                    self.emit(p.UPDATE_NONE,req,result,cancel);return
+            else:
+                result = update_assets.get_update(frame.payload)
+                # Legacy receivers cannot handle a larger image. Old programs
+                # stay usable while the owner installs the new updater.
+                if result and result!="WAIT" and (version_number(__version__)>=0x600 or len(result[1])>48000):
+                    self.emit(p.UPDATE_NONE,req,b"Install new P84UPD for v0.6.0.",cancel);return
             slot, running = struct.unpack_from("<BI",frame.payload)
-            modern = len(frame.payload)==6
-            manual = modern and bool(frame.payload[5]&2)
+            modern = len(frame.payload)>=6
+            manual = modern and bool(frame.payload[5]&2) and frame.payload[5]!=35
             probe = modern and bool(frame.payload[5]&4)
             if not modern:
                 self.ota_journal.running(slot,running)
@@ -227,7 +241,7 @@ class Session:
                 # Only the new consent-capable probe gets an offer. Older
                 # 0.4.2/0.4.3 chat apps auto-launch on UPDATER; return an empty
                 # response instead so they stay usable as rollback slots.
-                offer=b"OFFER"+result[0][1:5] if result is not None and frame.payload[5]==13 else b""
+                offer=b"OFFER"+result[0][1:5] if result is not None and frame.payload[5] in (13,29) else b""
                 self.emit(p.UPDATE_NONE,req,offer,cancel)
             elif (not manual and modern and running<0x402 and
                   self.reported_slot==(slot,running)):

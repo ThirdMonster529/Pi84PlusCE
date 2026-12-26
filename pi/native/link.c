@@ -59,7 +59,7 @@ int main(int argc,char **argv) {
         content=tifiles_content_create_regular(model);
         if(!content||tifiles_file_read_regular(argv[2],content)||content->num_entries!=1)goto done;
         VarEntry *entry=content->entries[0];
-        if(!entry||!allowed(entry->name,entry->type)||!entry->data||entry->size>50000)goto done;
+        if(!entry||!allowed(entry->name,entry->type)||!entry->data||entry->size>60100)goto done;
         entry->action=ACT_OVER;
         if(!ticalcs_calc_send_var(calc,MODE_BACKUP,content))rc=0;
     }

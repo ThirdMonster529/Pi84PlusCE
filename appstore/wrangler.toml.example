@@ -1,0 +1,12 @@
+name = "pi84-community-store"
+main = "worker.mjs"
+compatibility_date = "2026-12-25"
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+[[d1_databases]]
+binding = "DB"
+database_name = "pi84-community-catalog"
+database_id = "REPLACE_WITH_SEPARATE_D1_ID"
+migrations_dir = "migrations"

@@ -111,7 +111,7 @@ class Link:
             raise RuntimeError("Native transfer readback failed.")
 
 
-def sync(link, root, report=print):
+def sync(link, root, report=print, *, migration=False):
     from .native_assets import LAUNCHER, CLIBS, UPDATER
     root=Path(root)
     want=version_number((root/"VERSION").read_text().strip())
@@ -135,6 +135,23 @@ def sync(link, root, report=print):
     updater=base64.b64decode(UPDATER)
     row=list(entries(updater))
     if len(row)!=1 or row[0][:2]!=("P84UPD",6):raise ValueError("Invalid updater.")
+    if want>=0x600:
+        expected=row[0][2]
+        if ("P84UPD",6) not in existing or link.read("P84UPD",6)!=expected:
+            if not migration:
+                report("Install v0.6 recovery updater manually before native sync.")
+                return
+            link.send(updater)
+            report("Installed verified single-program updater")
+        # Do not overwrite the sole program through native auto-sync; the
+        # dedicated updater owns recovery and normal firmware replacement.
+        if migration:
+            if ("PI84",6) not in existing or link.read("PI84",6)!=list(entries(launcher))[0][2]:
+                link.send(launcher)
+            report("Open P84UPD and use ALPHA to select v0.6 firmware.")
+        else:
+            report("Use P84UPD for calculator updates.")
+        return
     if ("P84UPD",6) not in existing:
         link.send(updater)
         report("Installed and verified P84UPD updater")
@@ -205,7 +222,7 @@ def main():
         if a.probe:
             for (name,typ),size in link.list().items():print(f"{name} type={typ} size={size}")
         else:
-            sync(link,Path(__file__).resolve().parents[1])
+            sync(link,Path(__file__).resolve().parents[1],migration=True)
 
 
 if __name__=="__main__":

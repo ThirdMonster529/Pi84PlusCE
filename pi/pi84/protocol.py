@@ -67,3 +67,5 @@ class Decoder:
             result.append(Frame(kind, request, bytes(self.buf[HEADER.size:total-2])))
             del self.buf[:total]
         return result
+
+APP_VIEW = 169  # bounded SDK icon / board

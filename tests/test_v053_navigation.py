@@ -43,7 +43,7 @@ class MenuNavigation(unittest.TestCase):
             self.assertEqual(lib.group_back(6,lib.ai_screen()),lib.ai_screen())
             self.assertEqual(lib.direct_back(lib.ai_screen()),lib.ai_screen())
     def test_core_hubs_and_terminal_route(self):
-        self.assertIn('{"AI Assistant","Camera","Device info","Settings","Power","Exit Pi84"}',SRC)
+        self.assertIn('{"AI Assistant","Camera","Device info","Settings","Power","Apps"}',SRC)
         self.assertIn('{"Continue chat","New chat","Saved chats","Chat tools","AI settings","Usage & limits"}',SRC)
         self.assertIn('case MENU_SSH:',SRC)
         self.assertIn('activate_menu(i==1?MENU_NEW:i==2?MENU_SAVED:MENU_USAGE)',SRC)

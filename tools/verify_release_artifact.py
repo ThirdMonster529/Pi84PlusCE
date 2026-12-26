@@ -39,7 +39,7 @@ def verify(directory,manifest=None,expected_version=None):
                 raise ValueError("Unexpected native asset metadata.")
             values[stmt.targets[0].id]=base64.b64decode(stmt.value.value,validate=True)
         if set(values)!={"LAUNCHER","UPDATER","CLIBS"}:raise ValueError("Missing native assets.")
-        files={"P84A.8xp":read("calculator/P84A.8xp",50000),"P84B.8xp":read("calculator/P84B.8xp",50000),
+        files={"P84A.8xp":read("calculator/P84A.8xp",60100),"P84B.8xp":read("calculator/P84B.8xp",60100),
                "PI84.8xp":values["LAUNCHER"],"P84UPD.8xp":values["UPDATER"],"clibs.8xg":values["CLIBS"]}
         for name,expected in files.items():
             path=directory/name
