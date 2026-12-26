@@ -69,3 +69,5 @@ class Decoder:
         return result
 
 APP_VIEW = 169  # bounded SDK icon / board
+
+APP_PROGRESS = 170  # phase, received bytes, total bytes (0 unknown), bytes/s

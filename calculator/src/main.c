@@ -90,6 +90,8 @@ static char tool_text[481],tool_query[101];
 static struct {uint32_t id,aux; char title[41],desc[79];} tool_rows[6];
 static uint8_t app_view[80],app_origin,app_installed;
 static bool app_valid;
+static uint8_t app_phase=255;
+static uint32_t app_done,app_total,app_rate;
 static uint32_t app_id;
 static const char *const tool_names[]={"Nearby Wi-Fi","Saved Wi-Fi","Favorite prompts","Search conversations","Photo gallery","Local dashboard","AI providers","Custom instructions","Rollback update","App Store","My Apps","App Storage","App details","Game","Most downloaded","Top rated","Newest"};
 
@@ -904,7 +906,36 @@ static void draw_info(void) {
     text_at("Calculator v" PI84_VERSION_STR,12,207,COLOR_MUTED);
     text_at("CLEAR: back",118,224,COLOR_MUTED);
 }
+static bool app_loading(void){
+    return job==JOB_TOOL&&tool_kind>=TK_STORE&&tool_pending!=TA_APP_MOVE&&tool_pending!=TA_APP_RUN;
+}
+static void draw_app_loading(void){
+    static const char *const stages[]={"Connecting to store","Receiving catalog","Verifying catalog","Installing local package","Connecting for package","Downloading package","Verifying hash and signature","Saving to SD card","Complete","Removing app","Calculating storage","Using cached catalog"};
+    char line[60];uint8_t phase=app_phase;
+    header(tool_pending==TA_APP_INSTALL?"Installing app":tool_pending==TA_APP_REMOVE?"Uninstalling app":"Pi84 App Store");
+    rounded(13,53,294,120,COLOR_AI);
+    text_at(phase<12?stages[phase]:"Loading...",24,77,COLOR_WHITE);
+    rect(24,101,272,14,COLOR_BAR);
+    bool known=(phase==1||phase==5)&&app_total;
+    if(known||phase==8){
+        uint32_t percent=phase==8?100:app_done*100UL/app_total;
+        if(percent>100)percent=100;
+        rect(24,101,(int)(percent*272/100),14,COLOR_FOCUS);
+        snprintf(line,sizeof line,"%lu%%  |  %lu / %lu B",(unsigned long)percent,(unsigned long)app_done,(unsigned long)app_total);
+        text_at(phase==8?"Finished":line,24,124,COLOR_WHITE);
+    }else{
+        int x=(int)((clock()/((CLOCKS_PER_SEC/10)?(CLOCKS_PER_SEC/10):1))%217);
+        rect(24+x,101,55,14,COLOR_FOCUS);
+        if(phase==1||phase==5){snprintf(line,sizeof line,"%lu B received",(unsigned long)app_done);text_at(line,24,124,COLOR_WHITE);}
+        else text_at("Please wait...",24,124,COLOR_MUTED);
+    }
+    if((phase==1||phase==5)&&app_rate){
+        snprintf(line,sizeof line,"%lu B/s",(unsigned long)app_rate);text_at(line,24,142,COLOR_MUTED);
+    }
+    text_at("Keep Pi and USB connected",24,204,COLOR_MUTED);
+}
 static void draw_tools(void){
+    if(app_loading()){draw_app_loading();return;}
     header(tool_names[tool_kind]);
     if(tool_kind==TK_APP_DETAIL||tool_kind==TK_GAME){
         if(app_valid){
@@ -1089,6 +1120,7 @@ static bool get_tools(uint8_t kind,uint16_t page){
     uint16_t len=3;
     if(kind==TK_SEARCH){size_t n=strlen(tool_query);memcpy(b+3,tool_query,n);len+=n;}
     if(!begin(P_TOOL_LIST,b,len,JOB_TOOL))return false;
+    app_phase=255;app_done=app_total=app_rate=0;
     tool_kind=kind;tool_page=page;tool_count=tool_selection=tool_confirm=0;tool_more=false;tool_pending=0;
     tool_text[0]=0;screen=SCREEN_TOOLS;return true;
 }
@@ -1096,6 +1128,7 @@ static bool tool_act(uint8_t action,const void *data,uint16_t n,job_t j){
     uint8_t b[INPUT_CAP+1];if(n>INPUT_CAP)return false;
     b[0]=action;if(n)memcpy(b+1,data,n);
     if(!begin(P_TOOL_ACTION,b,n+1,j))return false;
+    app_phase=255;app_done=app_total=app_rate=0;
     tool_pending=action;return true;
 }
 static bool go_page(uint16_t page) {
@@ -1313,6 +1346,11 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
         look_draft=loaded;commit_look();sync_pending=0;return;
     }
     if(job==JOB_TOOL){
+        if(kind==P_APP_PROGRESS&&tool_kind>=TK_STORE&&n==13&&data[0]<12){
+            uint32_t done=read32(data+1),total=read32(data+5);
+            if(done<=524288UL&&total<=524288UL&&(!total||done<=total)){app_phase=data[0];app_done=done;app_total=total;app_rate=read32(data+9);dirty=true;}
+            return;
+        }
         if(kind==P_APP_VIEW&&(tool_kind==TK_APP_DETAIL||tool_kind==TK_GAME)){
             uint8_t mode=tool_kind==TK_GAME?1:0,w=mode?10:8;
             if(n!=3+w*8||data[0]!=mode||data[1]!=w||data[2]!=8){job_failure("Invalid app view");return;}
@@ -1579,6 +1617,7 @@ static void service_usb(void) {
         }
     }
     if(screen==SCREEN_USAGE&&elapsed(last_draw,1000))dirty=true;
+    if(screen==SCREEN_TOOLS&&app_loading()&&elapsed(last_draw,100))dirty=true;
     if(elapsed(last_hello,2000) && tx_pos==tx_len) {
         if(queue_packet(P_HELLO,0,"PI84/1",6)) last_hello=clock();
     }

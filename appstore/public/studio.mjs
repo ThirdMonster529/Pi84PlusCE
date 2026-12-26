@@ -1,0 +1,96 @@
+import {valid,canonical,PALETTE,SDK_GUIDE,TEMPLATE} from "./sdk.mjs";
+const $=id=>document.getElementById(id);
+const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x};
+const status=(id,message,error=false)=>{$(id).textContent=message;$(id).classList.toggle("error",error)};
+const encoder=new TextEncoder();
+const digest=async raw=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",raw)),v=>v.toString(16).padStart(2,"0")).join("");
+let catalog=[],live=false,capabilities={},selected=null,preview=null,previousAI=null,requestID=0;
+const api=async(path,data,admin)=>{const headers={...(admin?{Authorization:"Bearer "+admin}:{}),...(data===undefined?{}:{"Content-Type":"application/json"})};
+ const r=await fetch("/api/"+path,{method:data===undefined?"GET":"POST",headers,cache:"no-store",...(data===undefined?{}:{body:JSON.stringify(data)})});
+ let result;try{result=await r.json()}catch{throw Error("Store service unavailable")}
+ if(!r.ok)throw Error(result.error||"Request failed ("+r.status+")");return result};
+function paintIcon(canvas,p){const ctx=canvas.getContext("2d");canvas.width=canvas.height=8;for(let y=0;y<8;y++)for(let x=0;x<8;x++){ctx.fillStyle=PALETTE[Number(p.icon[y][x])];ctx.fillRect(x,y,1,1)}}
+function render(){
+ const q=$("search").value.trim().toLowerCase(),sort=$("sort").value;
+ const rows=catalog.filter(r=>[r.package.name,r.package.description,r.package.author].join(" ").toLowerCase().includes(q)).sort((a,b)=>sort==="downloads"?(b.downloads||0)-(a.downloads||0):sort==="rating"?(b.rating||0)-(a.rating||0)||(b.ratings||0)-(a.ratings||0):sort==="new"?(b.published_at||0)-(a.published_at||0):a.package.name.localeCompare(b.package.name));
+ $("count").textContent=rows.length+" "+(rows.length===1?"app":"apps");$("grid").replaceChildren();
+ for(const row of rows){const p=row.package,card=el("article",undefined,"app"),top=el("div",undefined,"app-top"),icon=el("canvas"),info=el("div");
+   paintIcon(icon,p);icon.setAttribute("aria-label",p.name+" pixel icon");info.append(el("h3",p.name),el("p","By "+p.author));top.append(icon,info);
+   const rating=row.ratings?Number(row.rating).toFixed(1)+" stars ("+row.ratings+")":"Not rated";
+   const buttons=el("div",undefined,"actions"),details=el("button","View app","primary"),dl=el("button","Download","ghost");
+   details.onclick=()=>show(row);dl.onclick=()=>show(row,true);buttons.append(details,dl);
+   card.append(top,el("p",p.description),el("p",live?(row.downloads||0)+" downloads · "+rating:"Local demo · Free"),buttons);$("grid").append(card)}
+ if(!rows.length)$("grid").append(el("p","No apps match your search.","muted"));
+}
+async function load(){
+ $("refresh").disabled=true;status("catalogStatus","Loading catalog…");const id=++requestID;
+ try{const rows=await api("catalog");if(!Array.isArray(rows))throw Error("Invalid catalog");
+   if(id!==requestID)return;catalog=rows.filter(r=>{try{valid(r.package);return true}catch{return false}});live=true;
+   try{capabilities=await api("status")}catch{capabilities={}}
+ }catch{try{const response=await fetch("./demo-catalog.json");catalog=(await response.json()).filter(r=>valid(r.package));}catch{catalog=[]}live=false;capabilities={}}
+ finally{if(id===requestID){$("refresh").disabled=false;$("connection").textContent=live?"● Online catalog":"○ Local preview";$("connection").classList.toggle("offline",!live);status("catalogStatus",live?"Live community catalog":"Offline demo catalog — downloads are local files, statistics and submissions are not live.",!live);$("aiState").textContent=capabilities.ai?"Available":"Not connected";$("generate").disabled=!capabilities.ai;$("submit").disabled=!capabilities.submissions;render()}}
+}
+function device(){let d;try{d=localStorage.getItem("pi84-store-device")}catch{}if(!/^[a-f0-9]{48}$/.test(d||"")){d=Array.from(crypto.getRandomValues(new Uint8Array(24)),v=>v.toString(16).padStart(2,"0")).join("");try{localStorage.setItem("pi84-store-device",d)}catch{}}return d}
+function saveFile(data,name,type="application/json"){const url=URL.createObjectURL(new Blob([data],{type})),a=el("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+async function downloadPackage(row){
+ const p=row.package;let raw=encoder.encode(canonical(p));
+ if(live){
+   const res=await fetch("/api/apps/"+p.id+"/package?version="+p.version,{cache:"no-store"});
+   if(!res.ok)throw Error("Package unavailable; refresh catalog");
+   raw=new Uint8Array(await res.arrayBuffer());if(raw.length>8192)throw Error("Package too large");
+   if(await digest(raw)!==res.headers.get("X-Pi84-SHA256"))throw Error("Package checksum mismatch");
+   if(row.raw&&new TextDecoder().decode(raw)!==row.raw)throw Error("Package changed; refresh catalog");
+   if(canonical(JSON.parse(new TextDecoder().decode(raw)))!==canonical(p))throw Error("Package changed; refresh catalog");
+   if((res.headers.get("X-Pi84-Signature")||"")!==(row.signature||""))throw Error("Package signature differs from catalog");
+ }
+ saveFile(raw,p.id+"-v"+p.version+".pi84app.json");
+ if(live){try{await api("apps/"+p.id+"/download",{device:device()})}catch{status("detailStatus","Package saved. Download counting is unavailable.");return}}
+ status("detailStatus",live?"Package saved to your PC.":"Local demo source saved to your PC.");
+}
+async function show(row,autoDownload=false){
+ selected=row;const p=row.package;$("detailTitle").textContent=p.name;$("detailInfo").textContent=p.description+" · By "+p.author+" · Version "+p.version+" · SDK 1 · Permissions: none";
+ $("review").value="";$("reviews").replaceChildren();$("sendReview").disabled=!live;$("downloadSig").hidden=!row.signature;status("detailStatus","");
+ if(!$("details").open)$("details").showModal();
+ if(live){try{const r=await api("apps/"+p.id+"/reviews");if(selected!==row)return;for(const review of r)$("reviews").append(el("div","★".repeat(review.stars)+" "+review.body,"review-item"));if(!r.length)$("reviews").append(el("p","No reviews yet.","muted"))}catch{$("reviews").append(el("p","Reviews unavailable.","muted"))}}
+ else $("reviews").append(el("p","Reviews require a live catalog.","muted"));
+ if(autoDownload&&selected===row)$("download").click();
+}
+$("download").onclick=async()=>{if(!selected)return;$("download").disabled=true;status("detailStatus","Retrieving package…");try{await downloadPackage(selected)}catch(e){status("detailStatus",e.message,true)}finally{$("download").disabled=false}};
+$("downloadSig").onclick=()=>{try{const p=selected.package,sig=Uint8Array.from(atob(selected.signature),c=>c.charCodeAt(0));if(sig.length!==64)throw Error();saveFile(sig,p.id+"-v"+p.version+".sig","application/octet-stream")}catch{status("detailStatus","Invalid signature file",true)}};
+$("sendReview").onclick=async()=>{const row=selected;if(!row||!live)return;$("sendReview").disabled=true;try{await api("apps/"+row.package.id+"/reviews",{device:device(),stars:Number($("stars").value),body:$("review").value});await show(row);status("detailStatus","Review saved");await load()}catch(e){status("detailStatus",e.message,true)}finally{$("sendReview").disabled=!live}};
+$("closeDetails").onclick=()=>$("details").close();
+$("search").oninput=$("sort").onchange=render;$("refresh").onclick=load;
+function navigate(section){const studio=section==="studio";$("store").hidden=studio;$("studio").hidden=!studio;$("navStore").classList.toggle("active",!studio);$("navStudio").classList.toggle("active",studio);if(location.hash!=="#"+section)history.replaceState(null,"","#"+section)}
+$("navStore").onclick=()=>navigate("store");$("navStudio").onclick=$("createApp").onclick=()=>navigate("studio");window.addEventListener("hashchange",()=>navigate(location.hash==="#studio"?"studio":"store"));
+function setEditor(p){$("editor").value=JSON.stringify(p,null,2);saveDraft();validateEditor()}
+function saveDraft(){try{localStorage.setItem("pi84-studio-draft",$("editor").value)}catch{}}
+function readEditor(){if($("editor").value.length>8192)throw Error("Source must be under 8192 characters");return valid(JSON.parse($("editor").value))}
+function validateEditor(){try{const p=readEditor();status("validation","Valid SDK 1 package · "+encoder.encode(canonical(p)).length+" bytes");startPreview(p);return p}catch(e){status("validation",e.message,true);return null}}
+$("editor").oninput=()=>{saveDraft();status("validation","Edited — validate to update the preview.");};
+$("validate").onclick=validateEditor;$("newApp").onclick=()=>{if(window.confirm("Replace the current editor draft?"))setEditor(TEMPLATE)};
+$("importBtn").onclick=()=>$("fileInput").click();
+$("fileInput").onchange=async()=>{const file=$("fileInput").files[0];if(!file)return;try{if(file.size>8192)throw Error("Package too large");const p=valid(JSON.parse(await file.text()));setEditor(p)}catch(e){status("validation",e.message,true)}finally{$("fileInput").value=""}};
+$("export").onclick=()=>{const p=validateEditor();if(p)saveFile(encoder.encode(canonical(p)),p.id+"-v"+p.version+".pi84app.json")};
+$("openSource").onclick=()=>{if(!selected)return;const p={...selected.package,id:selected.package.id.slice(0,27)+"-fork",author:"Developer",version:1};$("details").close();navigate("studio");setEditor(p)};
+function startPreview(p){preview={package:p,tiles:[...p.board.join("")],position:p.board.join("").indexOf("S"),moves:0,won:false};preview.tiles[preview.position]=".";paintIcon($("previewIcon"),p);$("previewName").textContent=p.name;$("previewMeta").textContent="SDK 1 · v"+p.version;drawGame()}
+function drawGame(){if(!preview)return;const ctx=$("game").getContext("2d");const colors={".":0,"#":1,G:4,"*":5};for(let i=0;i<80;i++){ctx.fillStyle=PALETTE[i===preview.position?3:colors[preview.tiles[i]]];ctx.fillRect((i%10)*20,Math.floor(i/10)*20,19,19)}$("gameStatus").textContent=preview.won?"You won! Moves: "+preview.moves:"Moves: "+preview.moves+" · Stars left: "+preview.tiles.filter(x=>x==="*").length}
+function move(dir){if(!preview||preview.won)return;const [dx,dy]=[[0,-1],[0,1],[-1,0],[1,0]][dir],x=preview.position%10+dx,y=Math.floor(preview.position/10)+dy,j=y*10+x;if(x<0||x>=10||y<0||y>=8||preview.tiles[j]==="#")return;preview.position=j;preview.moves++;if(preview.tiles[j]==="*")preview.tiles[j]=".";preview.won=preview.tiles[j]==="G"&&!preview.tiles.includes("*");drawGame()}
+for(const button of document.querySelectorAll("[data-move]"))button.onclick=()=>move(Number(button.dataset.move));
+$("game").onkeydown=e=>{const dir=["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].indexOf(e.key);if(dir>=0){e.preventDefault();move(dir)}};
+$("resetGame").onclick=()=>{if(preview)startPreview(preview.package)};
+$("sdkGuide").textContent=SDK_GUIDE;
+$("generate").onclick=async()=>{if(!capabilities.ai)return;const prompt=$("prompt").value.trim();if(!prompt)return status("aiStatus","Describe the app you want.",true);let current;try{current=$("aiMode").value==="new"?null:readEditor()}catch{return status("aiStatus","Fix or reset the current source before requesting an edit.",true)}
+ const starting=$("editor").value;$("generate").disabled=true;status("aiStatus","Generating and validating SDK package…");
+ try{const result=await api("studio/ai",{prompt,current});valid(result.package);if($("editor").value!==starting)throw Error("Editor changed while AI was working. Request again to avoid overwriting your changes.");previousAI=starting;$("undoAi").disabled=false;setEditor(result.package);status("aiStatus","AI package validated. Test and edit before submitting.")}
+ catch(e){status("aiStatus",e.message,true)}finally{$("generate").disabled=!capabilities.ai}};
+$("undoAi").onclick=()=>{if(previousAI!==null){$("editor").value=previousAI;previousAI=null;$("undoAi").disabled=true;saveDraft();validateEditor();status("aiStatus","Previous source restored.")}};
+$("submit").onclick=async()=>{const p=validateEditor();if(!p||!capabilities.submissions)return;if(!window.confirm("Send this exact app package to the owner for review?"))return;$("submit").disabled=true;try{const result=await api("submissions",{package:p});status("validation","Submitted for review. Receipt: "+result.receipt)}catch(e){status("validation",e.message,true)}finally{$("submit").disabled=!capabilities.submissions}};
+$("ownerBtn").onclick=()=>$("owner").showModal();$("closeOwner").onclick=()=>$("owner").close();$("owner").addEventListener("close",()=>{$("adminToken").value="";$("queue").replaceChildren();$("sig").value="";$("raw").value="";$("receipt").value=""});
+async function loadQueue(){const rows=await api("admin/submissions",undefined,$("adminToken").value);$("queue").replaceChildren();for(const row of rows){const item=JSON.parse(row.package),box=el("div",undefined,"queue-item"),actions=el("div",undefined,"actions"),review=el("button","Review","ghost"),reject=el("button","Reject","ghost");review.onclick=()=>{$("raw").value=row.package;$("receipt").value=row.hash;$("sig").value="";status("adminStatus","Review exact source and sign it offline.")};reject.onclick=async()=>{if(!window.confirm("Reject this submission?"))return;try{await api("admin/reject",{hash:row.hash},$("adminToken").value);await loadQueue();status("adminStatus","Rejected")}catch(e){status("adminStatus",e.message,true)}};actions.append(review,reject);box.append(el("strong",item.name+" · v"+item.version),el("p",item.description,"muted"),actions);$("queue").append(box)}if(!rows.length)$("queue").append(el("p","No pending submissions.","muted"))}
+$("loadQueue").onclick=async()=>{try{await loadQueue();status("adminStatus","Queue loaded")}catch(e){status("adminStatus",e.message,true)}};
+$("raw").oninput=()=>{$("receipt").value=""};
+$("saveReviewFile").onclick=()=>{try{const p=valid(JSON.parse($("raw").value));saveFile(encoder.encode($("raw").value),p.id+"-review.json")}catch(e){status("adminStatus",e.message,true)}};
+$("publish").onclick=async()=>{try{if(!window.confirm("Publish this signed community package?"))return;const raw=$("raw").value,signature=$("sig").value.trim(),receipt=$("receipt").value;await api("admin/publish",{raw,signature,...(receipt?{receipt}:{})},$("adminToken").value);status("adminStatus","Published");$("sig").value="";await load();await loadQueue()}catch(e){status("adminStatus",e.message,true)}};
+$("revoke").onclick=async()=>{if(!window.confirm("Unlist this app from the catalog? Installed copies will remain."))return;try{await api("admin/revoke",{id:$("revokeId").value.trim()},$("adminToken").value);status("adminStatus","Unlisted");await load()}catch(e){status("adminStatus",e.message,true)}};
+try{const draft=localStorage.getItem("pi84-studio-draft");if(draft){$("editor").value=draft;validateEditor()}else setEditor(TEMPLATE)}catch{setEditor(TEMPLATE)}
+navigate(location.hash==="#studio"?"studio":"store");load();
