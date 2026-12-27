@@ -1,8 +1,7 @@
-# Pi84 0.7.2 — Downloadable official native apps
+# Pi84 0.7.3 — Native app launch hotfix
 
-- One-time, independently downloadable official native Python app platform.
-- Music Remote is distributed separately through Verified apps; paired-phone Bluetooth controls, metadata, playback progress and optional 64x64 cover art.
-- Dedicated official-native signing key, domain-separated native signatures, SHA-256 verification, isolated native execution and independent app versioning. Community SDK restrictions unchanged.
-- Automatic independent app publishing after one-time owner key setup; see docs/V072.md. Hardware and sandbox validation and owner approval required.
+- Repair the native Python worker's mount namespace on the Pi Zero W (226/NAMESPACE). Replace the inaccessible /run mount with a bounded read-only private tmpfs; preserve the other filesystem, network, device and privilege restrictions.
+- Existing signed native packages and their settings remain compatible. No new signing key or App Store republish is required.
+- Diagnostic on the owner's Pi demonstrated successful worker startup with the replacement. Full on-device sandbox denial and Bluetooth/media tests remain required.
 
-Includes all changes in 0.7.1; see docs/V071.md.
+Includes all changes in 0.7.2; see docs/V072.md.
