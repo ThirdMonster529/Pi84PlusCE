@@ -114,7 +114,7 @@ sudo python3 -m pi84 --dev-install /home/pi/pi84-dev/inbox/my-notes-v1.pi84dev.j
 
 Read the permissions and key fingerprint, then type INSTALL. Reuse the same local key and increment version for updates; developer packages are isolated from the community catalog and official apps. Local app keys cannot authenticate OTA firmware or App Store publications. Delete a developer app from My Apps or remove its data with DEL twice in the confirmation.
 
-First-party apps are trusted code already in the signed Pi runtime; their optional functionality is not expressible in downloaded packages, even owner-signed community packages. They are shown separately as verified firmware apps. They cannot be updated independently of firmware in this revision. See docs/V070.md for features and setup.
+Existing first-party firmware apps remain built-in. Pi84 0.7.2 adds an independent, signed official-native Python package channel; Music Remote is the first app. Only the existing pinned official firmware key can authorize these packages; community/developer keys cannot. See [native app publication and security](../docs/V072.md).
 
 ### Deploy candidate on existing Cloudflare Worker
 

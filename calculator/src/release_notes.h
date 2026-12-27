@@ -3,5 +3,5 @@
 #define PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_DATE "2026-12-26"
 #define PI84_PREVIOUS_VERSION "0.7.1"
-#define PI84_RELEASE_CHANGES "- New optional verified Music Remote: control supported paired phone media players, see track metadata and playback progress, and refresh automatically.\n\n- Optional album artwork via MusicBrainz and Cover Art Archive after approval. No Spotify login, Premium requirement, background audio stream or generic Bluetooth access for community apps.\n\n- Music Remote is a signed native firmware handler; community app storage and SDK restrictions remain unchanged. Bluetooth media compatibility requires hardware testing."
+#define PI84_RELEASE_CHANGES "- New independently downloadable verified native Python apps. Music Remote is the first separate app: pair a phone for playback controls, track metadata and optional album art.\n\n- Native app packages use the existing official firmware signing trust with a distinct signature format and isolated runtime. New native app versions install without firmware updates.\n\n- Community SDK restrictions remain unchanged. Music Remote requires separate signed publication and real Pi Zero W Bluetooth and sandbox validation."
 #endif

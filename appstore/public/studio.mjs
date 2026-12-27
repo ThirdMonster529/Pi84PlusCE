@@ -28,7 +28,7 @@ async function refreshAIQuota(){
  try{const result=await api("status");if(id!==quotaRequest)return;capabilities={...capabilities,ai:result.ai,aiQuota:result.aiQuota};renderAIQuota();}catch{if(id===quotaRequest){capabilities.aiQuota=null;renderAIQuota()}}
 }
 function paintIcon(canvas,p){const ctx=canvas.getContext("2d");canvas.width=canvas.height=8;for(let y=0;y<8;y++)for(let x=0;x<8;x++){ctx.fillStyle=PALETTE[Number(p.icon[y][x])];ctx.fillRect(x,y,1,1)}}
-function rLabel(row){return row.official?"Pi84 · Official firmware app":"By "+row.package.author}
+function rLabel(row){return row.native?"Pi84 · Downloadable native app":row.official?"Pi84 · Official firmware app":"By "+row.package.author}
 function render(){
  const q=$("search").value.trim().toLowerCase(),sort=$("sort").value;
  const rows=catalog.filter(r=>(sort!=="verified"||r.official)&&[r.package.name,r.package.description,r.package.author].join(" ").toLowerCase().includes(q)).sort((a,b)=>sort==="downloads"?(b.downloads||0)-(a.downloads||0):sort==="rating"?(b.rating||0)-(a.rating||0)||(b.ratings||0)-(a.ratings||0):sort==="new"?(b.published_at||0)-(a.published_at||0):a.package.name.localeCompare(b.package.name));
@@ -37,9 +37,26 @@ function render(){
    paintIcon(icon,p);icon.setAttribute("aria-label",p.name+" pixel icon");info.append(el("h3",p.name),el("p",rLabel(row)));top.append(icon,info);
    const rating=row.ratings?Number(row.rating).toFixed(1)+" stars ("+row.ratings+")":"Not rated";
    const buttons=el("div",undefined,"actions"),details=el("button","View app","primary"),dl=el("button",row.official?"Setup guide":"Download","ghost");
-   details.onclick=()=>show(row);dl.onclick=()=>row.official?window.open(row.package.id==="official-music"?"https://github.com/ThirdMonster529/Pi84PlusCE/blob/main/docs/V072.md":"https://pi84-website.pages.dev/guide/phone-v070","_blank","noopener"):show(row,true);buttons.append(details,dl);
+   details.onclick=()=>show(row);dl.onclick=()=>row.official?window.open(row.native?"https://github.com/ThirdMonster529/Pi84PlusCE/blob/main/docs/V072.md":"https://pi84-website.pages.dev/guide/phone-v070","_blank","noopener"):show(row,true);buttons.append(details,dl);
    card.append(top,el("p",p.description),el("p",live?(row.downloads||0)+" downloads · "+rating:"Local demo · Free"),buttons);$("grid").append(card)}
  if(!rows.length)$("grid").append(el("p","No apps match your search.","muted"));
+}
+const NATIVE_BASE="https://raw.githubusercontent.com/ThirdMonster529/Pi84PlusCE/native-store/";
+async function nativeCatalog(){
+ const [a,b]=await Promise.all([fetch(NATIVE_BASE+"catalog.json",{cache:"no-store"}),fetch(NATIVE_BASE+"public-key.json",{cache:"no-store"})]);
+ if(!a.ok||!b.ok)return [];
+ const rows=await a.json(),pub=await b.json(),un64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+ if(!Array.isArray(rows)||rows.length>256)return [];
+ const key=await crypto.subtle.importKey("raw",un64(pub.key),{name:"Ed25519"},false,["verify"]);
+ const verified=[];
+ for(const row of rows){try{
+  const m=row.manifest;
+  if(!/^official-native-[a-z][a-z0-9-]{0,14}$/.test(m.id)||m.author!=="Pi84"||m.abi!==1||!Number.isInteger(m.version)||m.version<1||m.version>65535||!Number.isInteger(m.size)||m.size<1||m.size>20971520||!Array.isArray(m.icon)||m.icon.length!==8||!m.icon.every(x=>/^[0-7]{8}$/.test(x))||typeof m.name!=="string"||typeof m.description!=="string"||!Array.isArray(m.permissions))continue;
+  const canonical=JSON.stringify(Object.fromEntries(Object.keys(m).sort().map(k=>[k,m[k]])));
+  if(!await crypto.subtle.verify("Ed25519",key,un64(row.signature),encoder.encode("PI84-NATIVE-APP-V1\n"+canonical)))continue;
+  verified.push({package:m,official:true,native:true});
+ }catch{}}
+ return verified;
 }
 async function load(){
  $("refresh").disabled=true;status("catalogStatus","Loading catalog…");const id=++requestID;
@@ -51,6 +68,7 @@ async function load(){
  }catch{try{const response=await fetch("./demo-catalog.json");catalog=(await response.json()).filter(r=>valid(r.package));}catch{catalog=[]}live=false;capabilities={}}
  finally{if(id===requestID){
  try{const r=await fetch("./official-v070.json");if(r.ok){const official=await r.json();if(Array.isArray(official))catalog.push(...official)}}catch{}
+ try{catalog.push(...await nativeCatalog())}catch{}
  $("refresh").disabled=false;$("connection").textContent=live?"● Online catalog":"○ Local preview";$("connection").classList.toggle("offline",!live);status("catalogStatus",live?"Live community catalog":"Offline demo catalog — downloads are local files, statistics and submissions are not live.",!live);renderAIQuota();$("submit").disabled=!capabilities.submissions;render()}}
 }
 function device(){let d;try{d=localStorage.getItem("pi84-store-device")}catch{}if(!/^[a-f0-9]{48}$/.test(d||"")){d=Array.from(crypto.getRandomValues(new Uint8Array(24)),v=>v.toString(16).padStart(2,"0")).join("");try{localStorage.setItem("pi84-store-device",d)}catch{}}return d}
@@ -72,15 +90,16 @@ async function downloadPackage(row){
  status("detailStatus",live?"Package saved to your PC.":"Local demo source saved to your PC.");
 }
 async function show(row,autoDownload=false){
- selected=row;const p=row.package;$("detailTitle").textContent=p.name;$("detailInfo").textContent=p.description+" · By "+p.author+" · Version "+p.version+(row.official?" · Native firmware app":" · SDK "+p.sdk)+" · Permissions: "+(p.permissions?.join(", ")||"none");
- $("review").value="";$("reviews").replaceChildren();$("sendReview").disabled=!live||row.official;$("downloadSig").hidden=!row.signature;$("openSource").hidden=!!row.official;$("download").textContent=row.official?"Get official firmware":"Download package";status("detailStatus","");
+ selected=row;const p=row.package;$("detailTitle").textContent=p.name;$("detailInfo").textContent=p.description+" · By "+p.author+" · Version "+p.version+(row.native?" · Native package · "+p.size+" bytes":row.official?" · Native firmware app":" · SDK "+p.sdk)+" · Permissions: "+(p.permissions?.join(", ")||"none");
+ $("review").value="";$("reviews").replaceChildren();$("sendReview").disabled=!live||row.official;$("downloadSig").hidden=!row.signature||!!row.native;$("openSource").hidden=!!row.official;$("download").textContent=row.native?"Installation guide":row.official?"Get official firmware":"Download package";status("detailStatus","");
  if(!$("details").open)$("details").showModal();
- if(row.official){$("reviews").append(el("p","Preview: included with Pi84 "+(row.package.id==="official-music"?"0.7.2":"0.7.1")+" firmware. Install from Verified apps on the calculator after release approval. No separate package or review endpoint.","muted"));return}
+ if(row.native){$("reviews").append(el("p","Install directly from Verified apps on Pi84 0.7.2 or later. Your Pi verifies the app signature against its locally pinned firmware key. No firmware download is required for new app versions.","muted"));return}
+ if(row.official){$("reviews").append(el("p","Preview: included with Pi84 "+(row.native?"0.7.2":"0.7.1")+" firmware. Install from Verified apps on the calculator after release approval. No separate package or review endpoint.","muted"));return}
  if(live){try{const r=await api(route(row,"apps/"+p.id+"/reviews"));if(selected!==row)return;for(const review of r)$("reviews").append(el("div","★".repeat(review.stars)+" "+review.body,"review-item"));if(!r.length)$("reviews").append(el("p","No reviews yet.","muted"))}catch{$("reviews").append(el("p","Reviews unavailable.","muted"))}}
  else $("reviews").append(el("p","Reviews require a live catalog.","muted"));
  if(autoDownload&&selected===row)$("download").click();
 }
-$("download").onclick=async()=>{if(!selected)return;if(selected.official){window.open("https://github.com/ThirdMonster529/Pi84PlusCE/releases","_blank","noopener");return;}$("download").disabled=true;status("detailStatus","Retrieving package…");try{await downloadPackage(selected)}catch(e){status("detailStatus",e.message,true)}finally{$("download").disabled=false}};
+$("download").onclick=async()=>{if(!selected)return;if(selected.native){window.open("https://github.com/ThirdMonster529/Pi84PlusCE/blob/main/docs/V072.md","_blank","noopener");return;}if(selected.official){window.open("https://github.com/ThirdMonster529/Pi84PlusCE/releases","_blank","noopener");return;}$("download").disabled=true;status("detailStatus","Retrieving package…");try{await downloadPackage(selected)}catch(e){status("detailStatus",e.message,true)}finally{$("download").disabled=false}};
 $("downloadSig").onclick=()=>{try{const p=selected.package,sig=Uint8Array.from(atob(selected.signature),c=>c.charCodeAt(0));if(sig.length!==64)throw Error();saveFile(sig,p.id+"-v"+p.version+".sig","application/octet-stream")}catch{status("detailStatus","Invalid signature file",true)}};
 $("sendReview").onclick=async()=>{const row=selected;if(!row||!live)return;$("sendReview").disabled=true;try{await api(route(row,"apps/"+row.package.id+"/reviews"),{device:device(),stars:Number($("stars").value),body:$("review").value});await show(row);status("detailStatus","Review saved");await load()}catch(e){status("detailStatus",e.message,true)}finally{$("sendReview").disabled=!live}};
 $("closeDetails").onclick=()=>$("details").close();

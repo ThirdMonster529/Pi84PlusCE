@@ -1,5 +1,8 @@
 """Music Remote native store, scoped AVRCP, artwork safety and versioned wire."""
 import json
+import hashlib
+import base64
+import sys
 import struct
 import shutil
 import subprocess
@@ -11,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from PIL import Image
-from pi84 import official_apps as o, music_remote as m, app_setup, community as c, protocol as p, sdk2
+from pi84 import official_apps as o, music_remote as m, app_setup, community as c, protocol as p, sdk2, native_store as n, native_runtime as rt
 
 PHONE="C8:89:F3:65:17:D0"
 PATH="/org/bluez/hci0/dev_C8_89_F3_65_17_D0"
@@ -19,7 +22,9 @@ PLAYER=PATH+"/player0"
 OTHER="/org/bluez/hci0/dev_00_00_00_00_00_00"
 TRACK={"device":"Phone","title":"Demo song","artist":"Demo artist","album":"Demo album",
        "status":"playing","position":1000,"duration":200000,"metadata":True}
-ROW=next(x for x in o.ITEMS if x["id"]=="official-music")
+SOURCE=Path(__file__).parents[1]/"appstore/native-src/music"
+CODE=(SOURCE/"main.py").read_bytes()
+ID="official-native-music"
 
 
 class Virtual:
@@ -116,33 +121,70 @@ int main(void){
 
 
 class StoreTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.keys=tempfile.TemporaryDirectory()
+        cls.key=Path(cls.keys.name)/"test.pem"
+        subprocess.run(["openssl","genpkey","-algorithm","Ed25519","-out",str(cls.key)],check=True)
+        cls.pub=subprocess.check_output(["openssl","pkey","-in",str(cls.key),"-pubout"])
+        cls.fields=json.loads((SOURCE/"manifest.json").read_text())
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.keys.cleanup()
+
+    def sign(self,code=CODE,**overrides):
+        manifest={**self.fields,"size":len(code),"sha256":hashlib.sha256(code).hexdigest(),**overrides}
+        path=self.root/"test-message"
+        path.write_bytes(n.DOMAIN+n.canonical(manifest))
+        signature=subprocess.check_output(["openssl","pkeyutl","-sign","-inkey",str(self.key),"-rawin","-in",str(path)])
+        return {"manifest":manifest,"signature":base64.b64encode(signature).decode()}
+
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name)
+        (self.root/"ota.json").write_text(json.dumps({"repo":n.OFFICIAL_REPO}))
+        (self.root/"ota-public.pem").write_bytes(self.pub)
+        (self.root/"community-catalog.json").write_text(json.dumps({"url":c.DEFAULT_CATALOG}))
         app_setup.save(self.root,"phone",{"address":PHONE})
         self.v=Virtual(self.root,0x702);self.store=c.store_for(self.v)
+        self.row=self.sign();self.item=n.display(self.row)
+        # A separate ordinary test subprocess runs the runner's exact code in
+        # CI. Production always uses systemd; no test bypass exists in runtime.
+        def test_worker(code,request):
+            raw=n.canonical(request)+b"\n"+code
+            result=subprocess.check_output([sys.executable,"-I","-B","-c",rt.RUNNER],input=raw,timeout=5)
+            return n.parse(result)
+        worker=patch.object(rt,"isolated",side_effect=test_worker);worker.start();self.addCleanup(worker.stop)
+        def fetch(url,maximum,*args,**kwargs):
+            if url==n.ORIGIN+"/catalog.json":return n.canonical([self.row]),{}
+            if url==n.ORIGIN+"/apps/"+ID+"-v1.py":return CODE,{}
+            raise ValueError("No test fixture for URL")
+        f=patch.object(c,"fetch_bytes",side_effect=fetch);f.start();self.addCleanup(f.stop)
 
     def install(self,v=None):
         v=v or self.v
-        # Exercise the real Verified catalog and native install path.
         v.panel(c.VERIFIED)
-        key=next(k for k,r in v.app_rows.items() if r["id"]==ROW["id"])
+        key=next(k for k,r in v.app_rows.items() if r["id"]==ID)
         v.action(c.INSTALL,struct.pack("<I",key))
-        self.assertIn(ROW["id"],self.store.all_installed())
+        self.assertIn(ID,self.store.all_installed())
         v.action(c.RUN,struct.pack("<I",key))
         return v.app_game
 
     def test_catalog_parity_and_isolation(self):
         catalog=json.loads((Path(__file__).parents[1]/"appstore/public/official-v070.json").read_text())
         self.assertEqual([x["package"] for x in catalog],list(o.ITEMS))
+        self.assertNotIn("Music Remote",[x["name"] for x in o.ITEMS])
         from test_v070_sdk2 import example
-        for package in (example(id="official-music"),example(permissions=["paired-phone-media"]),example(permissions=["optional-artwork"])):
+        for package in (example(id=ID),example(permissions=["paired-phone-media"]),example(permissions=["optional-artwork"])):
             with self.assertRaises(ValueError):sdk2.validate(package)
+        old=Virtual(self.root,0x701);old.panel(c.VERIFIED)
+        self.assertNotIn(ID,[r["id"] for r in old.app_rows.values()])
 
     def test_launch_refresh_commands_and_art_consent(self):
         with patch.object(m,"operate",return_value=TRACK.copy()) as operate,patch.object(m,"artwork",return_value=bytes([216])*4096) as art:
             g=self.install()
-            self.assertIsInstance(g,o.MusicRemote)
+            self.assertIsInstance(g,rt.NativeApp)
             self.assertIn("Pause",g.view()[2])
             self.assertIn(b"Demo song",next(x[2] for x in self.v.frames if x[0]==p.TOOL_TEXT))
             self.v.action(c.SELECT,b"\x00")
@@ -165,30 +207,60 @@ class StoreTests(unittest.TestCase):
             self.v.action(c.NATIVE_REFRESH)
             self.assertEqual(self.v.art_frames(),[bytes([6,1,0])])
             self.assertIsNone(g.art)
-            art.assert_called_once() # no network lookup during polling
+            art.assert_called_once()
 
-    def test_art_cancel_and_legacy_wire(self):
+    def test_art_cancel_and_uncertain_command(self):
         with patch.object(m,"operate",return_value=TRACK.copy()),patch.object(m,"artwork") as art:
             g=self.install()
             self.v.action(c.SELECT,bytes([g.view()[2].index("Get cover art")]))
             self.v.action(c.NATIVE_BACK)
-            self.assertIsNone(g.confirm);art.assert_not_called()
-            old=Virtual(self.root,0x701);g=self.install(old)
-            self.assertFalse(g.supports_art)
-            self.assertNotIn("Get cover art",g.view()[2])
-            self.assertEqual(old.art_frames(),[])
-            with self.assertRaises(ValueError):old.action(c.NATIVE_REFRESH)
-
-    def test_no_phone_and_uncertain_command(self):
-        app_setup.forget(self.root,"phone")
-        g=self.install()
-        self.assertIn("Select a paired phone",g.view()[1])
-        app_setup.save(self.root,"phone",{"address":PHONE})
-        with patch.object(m,"operate",return_value=TRACK.copy()):g.refresh()
+            self.assertFalse(g.nested);art.assert_not_called()
         with patch.object(m,"operate",side_effect=m.MusicError("Media command result unknown.")) as invoke:
             g.select(0)
             self.assertIn("unknown",g.view()[1]);self.assertFalse(g.can_poll)
             invoke.assert_called_once_with(PHONE,"pause")
 
+    def test_tamper_and_downgrade(self):
+        repo=self.store.native
+        with self.assertRaises(ValueError):repo.install(self.row,CODE+b"#")
+        changed={**self.row,"manifest":{**self.row["manifest"],"description":"Tamper"}}
+        with self.assertRaises(ValueError):repo.install(changed,CODE)
+        repo.install(self.row,CODE)
+        self.assertEqual(repo.load(self.item),CODE)
+        path=repo.path(ID)
+        data=path.read_bytes();path.write_bytes(data[:-1]+b" ")
+        with self.assertRaises(ValueError):repo.load(self.item)
+        path.write_bytes(data)
+        repo.remove(self.item)
+        changed=self.sign(description="Changed signed metadata")
+        with self.assertRaises(ValueError):repo.install(changed,CODE)
+        row2=self.sign(version=2);repo.install(row2,CODE)
+        with self.assertRaises(ValueError):repo.install(self.row,CODE)
+
+    def test_wrong_trust_and_broker_limits(self):
+        self.store.native.install(self.row,CODE)
+        (self.root/"ota.json").write_text(json.dumps({"repo":"Untrusted/Fork"}))
+        self.assertEqual(self.store.native.list(),{})
+        with self.assertRaises(ValueError):self.store.native.load(self.item)
+        (self.root/"ota.json").write_text(json.dumps({"repo":n.OFFICIAL_REPO}))
+        with patch.object(m,"operate",return_value=TRACK.copy()):
+            g=self.install()
+            with self.assertRaises(ValueError):g._broker("media.next","poll")
+            with self.assertRaises(ValueError):g._broker("media.artwork","select")
+            with self.assertRaises(ValueError):g._broker("shell","select")
+
+    def test_publisher_and_sandbox_configuration(self):
+        sys.path.insert(0,str(Path(__file__).parents[1]/"tools"))
+        from publish_native import publish
+        dest=self.root/"dist"
+        self.assertTrue(publish(SOURCE,dest,self.key))
+        self.assertFalse(publish(SOURCE,dest,self.key))
+        rows=json.loads((dest/"catalog.json").read_text())
+        self.assertEqual(n.authenticated(rows[0],self.root)["id"],ID)
+        self.assertEqual((dest/"apps"/(ID+"-v1.py")).read_bytes(),CODE)
+        cmd=rt.command("pi84-native-test.service")
+        for flag in ("DynamicUser=yes","PrivateNetwork=yes","ProtectSystem=strict","CapabilityBoundingSet=","MemoryMax=96M","RuntimeMaxSec=8s"):
+            self.assertIn("--property="+flag,cmd)
+        with self.assertRaises(ValueError):rt.validate_view({"title":"Test","body":"Text","buttons":[],"art":"x"})
 
 if __name__=="__main__":unittest.main()

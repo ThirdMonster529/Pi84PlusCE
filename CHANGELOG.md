@@ -1,8 +1,8 @@
-## 0.7.2 — Music Remote (candidate)
+## 0.7.2 — Downloadable native apps (candidate)
 
 - Optional verified native Music Remote: selected paired phone AVRCP controls, playback metadata, position and automatic refresh; no Spotify API or account on Pi84.
 - Explicit, bounded online album-art lookup with a 64x64 preview; no permanent cache.
-- Signed firmware native handler, not a community SDK or independently downloadable executable. Physical Bluetooth/audio-route validation still required.
+- One-time official-native Python ABI, separate signed packages (20 MiB transport ceiling, not the community SDK limit), isolated runtime, scoped media broker and independent version/update/remove. Music Remote is an independently signed download. Physical sandbox and Bluetooth/audio-route validation still required.
 
 ## 0.7.1 — Native apps and navigation (candidate)
 
