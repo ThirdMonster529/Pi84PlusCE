@@ -40,8 +40,11 @@ def command(unit):
         "ProtectKernelLogs=yes","ProtectControlGroups=yes","ProtectClock=yes",
         "RestrictNamespaces=yes","RestrictSUIDSGID=yes","RestrictRealtime=yes",
         "LockPersonality=yes","CapabilityBoundingSet=","RestrictAddressFamilies=AF_UNIX",
-        "InaccessiblePaths=/run -/var/lib/pi84 -/opt -/etc/NetworkManager -/var/lib/NetworkManager",
-        "TemporaryFileSystem=/tmp:rw,nosuid,nodev,noexec,size=8M /var/tmp:rw,nosuid,nodev,noexec,size=8M",
+        # A hard inaccessible mount on /run causes status 226/NAMESPACE on
+        # Pi Zero W. A private read-only tmpfs hides host sockets while allowing
+        # systemd to construct its service mount namespace.
+        "InaccessiblePaths=-/var/lib/pi84 -/opt -/etc/NetworkManager -/var/lib/NetworkManager",
+        "TemporaryFileSystem=/tmp:rw,nosuid,nodev,noexec,size=8M /var/tmp:rw,nosuid,nodev,noexec,size=8M /run:ro,nosuid,nodev,noexec,size=1M",
         "MemoryMax=96M","TasksMax=8","RuntimeMaxSec=8s","TimeoutStopSec=2s",
         "KillMode=control-group","UMask=0077","WorkingDirectory=/",
     )

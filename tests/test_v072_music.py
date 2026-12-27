@@ -321,6 +321,8 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(n.authenticated(rows[0],self.root)["id"],ID)
         self.assertEqual((dest/"apps"/(ID+"-v1.py")).read_bytes(),CODE)
         cmd=rt.command("pi84-native-test.service")
+        self.assertIn("--property=InaccessiblePaths=-/var/lib/pi84 -/opt -/etc/NetworkManager -/var/lib/NetworkManager",cmd)
+        self.assertIn("--property=TemporaryFileSystem=/tmp:rw,nosuid,nodev,noexec,size=8M /var/tmp:rw,nosuid,nodev,noexec,size=8M /run:ro,nosuid,nodev,noexec,size=1M",cmd)
         for flag in ("DynamicUser=yes","PrivateNetwork=yes","ProtectSystem=strict","CapabilityBoundingSet=","MemoryMax=96M","RuntimeMaxSec=8s"):
             self.assertIn("--property="+flag,cmd)
         with self.assertRaises(ValueError):rt.validate_view({"title":"Test","body":"Text","buttons":[],"art":"x"})

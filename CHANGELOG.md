@@ -1,3 +1,8 @@
+## 0.7.3 — Native app launch hotfix (candidate)
+
+- Fix the Pi Zero W native worker status 226/NAMESPACE using a bounded, read-only private `/run` tmpfs instead of an inaccessible `/run` mount. Retain all other sandbox restrictions and signing checks.
+- All existing official native app packages remain compatible. Hardware launch diagnostic passed; full media and sandbox-denial testing remains pending.
+
 ## 0.7.2 — Downloadable native apps (candidate)
 
 - Optional verified native Music Remote: selected paired phone AVRCP controls, playback metadata, position and automatic refresh; no Spotify API or account on Pi84.
