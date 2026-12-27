@@ -1,1 +1,1 @@
-[]
+[{"manifest":{"abi":1,"author":"Pi84","description":"Control paired phone music; optional online album art.","icon":["00033000","00033330","00033030","00033000","00333000","03333000","03330000","00000000"],"id":"official-native-music","name":"Music Remote","permissions":["paired-phone-media","optional-artwork"],"sha256":"35d734ee51afd610b04077fffd9e9b72d5597b1ed658c9d4d717b285399d061d","size":3607,"version":1},"signature":"jasiWMLXN+gc511pBzv1WOKFy1bWk8VaGrYkbMoPDqDPARBpGn9CFgra1LWy6hqfAzGmBA3UAX9ICZBznrUaBw=="}]
