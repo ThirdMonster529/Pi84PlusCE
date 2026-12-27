@@ -37,7 +37,7 @@ function render(){
    paintIcon(icon,p);icon.setAttribute("aria-label",p.name+" pixel icon");info.append(el("h3",p.name),el("p",rLabel(row)));top.append(icon,info);
    const rating=row.ratings?Number(row.rating).toFixed(1)+" stars ("+row.ratings+")":"Not rated";
    const buttons=el("div",undefined,"actions"),details=el("button","View app","primary"),dl=el("button",row.official?"Setup guide":"Download","ghost");
-   details.onclick=()=>show(row);dl.onclick=()=>row.official?window.open("https://pi84-website.pages.dev/guide/phone-v070","_blank","noopener"):show(row,true);buttons.append(details,dl);
+   details.onclick=()=>show(row);dl.onclick=()=>row.official?window.open(row.package.id==="official-music"?"https://github.com/ThirdMonster529/Pi84PlusCE/blob/main/docs/V072.md":"https://pi84-website.pages.dev/guide/phone-v070","_blank","noopener"):show(row,true);buttons.append(details,dl);
    card.append(top,el("p",p.description),el("p",live?(row.downloads||0)+" downloads · "+rating:"Local demo · Free"),buttons);$("grid").append(card)}
  if(!rows.length)$("grid").append(el("p","No apps match your search.","muted"));
 }
@@ -72,10 +72,10 @@ async function downloadPackage(row){
  status("detailStatus",live?"Package saved to your PC.":"Local demo source saved to your PC.");
 }
 async function show(row,autoDownload=false){
- selected=row;const p=row.package;$("detailTitle").textContent=p.name;$("detailInfo").textContent=p.description+" · By "+p.author+" · Version "+p.version+" · SDK "+p.sdk+" · Permissions: "+(p.permissions?.join(", ")||"none");
+ selected=row;const p=row.package;$("detailTitle").textContent=p.name;$("detailInfo").textContent=p.description+" · By "+p.author+" · Version "+p.version+(row.official?" · Native firmware app":" · SDK "+p.sdk)+" · Permissions: "+(p.permissions?.join(", ")||"none");
  $("review").value="";$("reviews").replaceChildren();$("sendReview").disabled=!live||row.official;$("downloadSig").hidden=!row.signature;$("openSource").hidden=!!row.official;$("download").textContent=row.official?"Get official firmware":"Download package";status("detailStatus","");
  if(!$("details").open)$("details").showModal();
- if(row.official){$("reviews").append(el("p","Preview: included with Pi84 0.7.1 firmware. Install from Verified apps on the calculator after release approval. No separate package or review endpoint.","muted"));return}
+ if(row.official){$("reviews").append(el("p","Preview: included with Pi84 "+(row.package.id==="official-music"?"0.7.2":"0.7.1")+" firmware. Install from Verified apps on the calculator after release approval. No separate package or review endpoint.","muted"));return}
  if(live){try{const r=await api(route(row,"apps/"+p.id+"/reviews"));if(selected!==row)return;for(const review of r)$("reviews").append(el("div","★".repeat(review.stars)+" "+review.body,"review-item"));if(!r.length)$("reviews").append(el("p","No reviews yet.","muted"))}catch{$("reviews").append(el("p","Reviews unavailable.","muted"))}}
  else $("reviews").append(el("p","Reviews require a live catalog.","muted"));
  if(autoDownload&&selected===row)$("download").click();

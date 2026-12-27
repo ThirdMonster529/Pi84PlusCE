@@ -16,6 +16,7 @@
 #include "protocol.h"
 #include "text.h"
 #include "guide.h"
+#include "music_art.h"
 #include "terminal_ui.h"
 #include "release_notes.h"
 #include "ui.h"
@@ -81,7 +82,7 @@ static uint8_t display_row, power_choice, power_confirm;
 static bool system_capable, power_capable, system_loaded, tools_capable, custom_vision;
 static char provider_label[96]="Custom";
 enum {TK_WIFI,TK_SAVED_WIFI,TK_FAVORITES,TK_SEARCH,TK_GALLERY,TK_DASHBOARD,TK_PROVIDERS,TK_INSTRUCTIONS,TK_ROLLBACK,TK_STORE,TK_MY_APPS,TK_STORAGE,TK_APP_DETAIL,TK_GAME,TK_POPULAR,TK_RATED,TK_NEWEST,TK_STORAGE_SUMMARY,TK_BLUETOOTH,TK_VERIFIED,TK_UPDATES};
-enum {TA_CONNECT=1,TA_FAV_GET,TA_FAV_SAVE,TA_FAV_DELETE,TA_PHOTO,TA_PROVIDER,TA_INSTRUCTIONS,TA_DASHBOARD_CLOSE,TA_APP_DETAIL,TA_APP_INSTALL,TA_APP_RUN,TA_APP_REMOVE,TA_APP_MOVE,TA_APP_SELECT,TA_APP_INPUT,TA_APP_REMOVE_DATA,TA_APP_UPDATE_ALL,TA_NATIVE_BACK};
+enum {TA_CONNECT=1,TA_FAV_GET,TA_FAV_SAVE,TA_FAV_DELETE,TA_PHOTO,TA_PROVIDER,TA_INSTRUCTIONS,TA_DASHBOARD_CLOSE,TA_APP_DETAIL,TA_APP_INSTALL,TA_APP_RUN,TA_APP_REMOVE,TA_APP_MOVE,TA_APP_SELECT,TA_APP_INPUT,TA_APP_REMOVE_DATA,TA_APP_UPDATE_ALL,TA_NATIVE_BACK,TA_APP_REFRESH};
 enum {TE_NONE,TE_SEARCH,TE_FAVORITE,TE_INSTRUCTIONS,TE_THEME_NAME,TE_TERMINAL,TE_APP};
 static uint8_t tool_kind,tool_selection,tool_count,tool_edit,tool_pending,tool_confirm;
 static bool tool_more, gallery_preview,rollback_request;
@@ -92,6 +93,10 @@ static uint8_t app_view[80],app_origin,app_installed;
 static bool app_valid,app_entry;
 static uint8_t app_mode;
 static bool app_nested;
+static bool music_active,music_poll,music_art_valid,music_art_receiving;
+static clock_t music_last_poll;
+static uint16_t music_art_offset;
+static uint8_t music_art[MUSIC_ART_PACKED];
 static uint8_t row_icons[6][64],row_icon_mask;
 static char native_title[41];
 static uint32_t storage_mib[5];
@@ -946,7 +951,7 @@ static void draw_info(void) {
     text_at("CLEAR: back",118,224,COLOR_MUTED);
 }
 static bool app_loading(void){
-    return job==JOB_TOOL&&tool_kind>=TK_STORE&&tool_kind!=TK_MY_APPS&&tool_pending!=TA_NATIVE_BACK&&tool_pending!=TA_APP_MOVE&&tool_pending!=TA_APP_RUN&&tool_pending!=TA_APP_SELECT&&tool_pending!=TA_APP_INPUT;
+    return job==JOB_TOOL&&tool_kind>=TK_STORE&&tool_kind!=TK_MY_APPS&&tool_pending!=TA_NATIVE_BACK&&tool_pending!=TA_APP_MOVE&&tool_pending!=TA_APP_RUN&&tool_pending!=TA_APP_SELECT&&tool_pending!=TA_APP_INPUT&&tool_pending!=TA_APP_REFRESH;
 }
 static void draw_app_loading(void){
     static const char *const stages[]={"Connecting to store","Receiving catalog","Verifying catalog","Installing local package","Connecting for package","Downloading package","Verifying hash and signature","Saving to SD card","Complete","Removing app","Calculating storage","Using cached catalog"};
@@ -992,14 +997,21 @@ static void draw_tools(void){
         text_at("500 MB reserved for Linux and updates",12,185,COLOR_MUTED);
         text_at("ENTER: manage apps | CLEAR: back",12,224,COLOR_MUTED);
     }else if((tool_kind==TK_GAME||tool_kind==TK_BLUETOOTH)&&(app_mode==2||app_mode==4)){
-        wrap_at(tool_text,10,32,300,COLOR_WHITE,7);
+        if(music_active&&music_art_valid){
+            uint8_t scanline[MUSIC_ART_SIDE+2]={MUSIC_ART_SIDE,1};
+            for(uint8_t y=0;y<MUSIC_ART_SIDE;y++){
+                for(uint8_t x=0;x<MUSIC_ART_SIDE;x++)scanline[x+2]=music_art_get(music_art,(uint16_t)y*MUSIC_ART_SIDE+x);
+                gfx_Sprite_NoClip((gfx_sprite_t*)scanline,10,37+y);
+            }
+            wrap_at(tool_text,82,32,226,COLOR_WHITE,7);
+        }else wrap_at(tool_text,10,32,300,COLOR_WHITE,7);
         if(app_entry)text_at("ENTER: type input",12,196,COLOR_FOCUS);
         else for(uint8_t i=0;i<tool_count;i++){
             int y=124+i*16;
             if(i==tool_selection)rect(8,y,304,15,COLOR_BAR);
             text_at(tool_rows[i].title,14,y+3,i==tool_selection?COLOR_FOCUS:COLOR_WHITE);
         }
-        text_at(job==JOB_TOOL?"Working...":"ENTER: select | CLEAR: back",10,224,COLOR_MUTED);
+        text_at(job==JOB_TOOL?"Working...":music_active?"ENTER: select | 2nd: refresh | CLEAR: back":"ENTER: select | CLEAR: back",10,224,COLOR_MUTED);
     }else if(tool_kind==TK_APP_DETAIL||tool_kind==TK_GAME){
         if(app_valid){
             static const uint8_t colors[]={COLOR_BG,COLOR_BAR,COLOR_AI,COLOR_FOCUS,COLOR_HIGHLIGHT,COLOR_WARN,COLOR_WHITE,COLOR_INPUT};
@@ -1213,6 +1225,7 @@ static bool get_tools(uint8_t kind,uint16_t page){
     if(kind==TK_SEARCH){size_t n=strlen(tool_query);memcpy(b+3,tool_query,n);len+=n;}
     if(!begin(P_TOOL_LIST,b,len,JOB_TOOL))return false;
     app_phase=255;app_done=app_total=app_rate=0;
+    music_active=music_poll=music_art_valid=music_art_receiving=false;
     tool_kind=kind;app_mode=0;app_entry=false;app_nested=false;native_title[0]=0;row_icon_mask=0;tool_page=page;tool_count=tool_selection=tool_confirm=0;tool_more=false;tool_pending=0;
     tool_text[0]=0;screen=SCREEN_TOOLS;return true;
 }
@@ -1448,7 +1461,26 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
             dirty=true;return;
         }
         if(kind==P_APP_VIEW&&(tool_kind==TK_GAME||tool_kind==TK_BLUETOOTH)&&n>=4&&n<=43&&data[0]==4&&data[1]<=1&&data[2]<=1){
+            music_active=music_poll=false;music_art_receiving=false;
             app_mode=4;app_entry=data[1];app_nested=data[2];app_valid=false;copy_ascii(native_title,sizeof native_title,data+3,n-3);dirty=true;return;
+        }
+        if(kind==P_APP_VIEW&&tool_kind==TK_GAME&&app_mode==4&&n==3&&data[0]==6&&data[1]<=1&&data[2]<=2){
+            music_active=true;music_poll=data[1]!=0;music_last_poll=clock();
+            music_art_receiving=data[2]==1;
+            if(data[2]!=2)music_art_valid=false;
+            music_art_offset=0;dirty=true;return;
+        }
+        if(kind==P_APP_VIEW&&tool_kind==TK_GAME&&app_mode==4&&n>=4&&data[0]==7){
+            uint16_t offset=(uint16_t)(data[1]|((uint16_t)data[2]<<8));
+            if(!music_active||!music_art_receiving||offset!=music_art_offset||n-3>MUSIC_ART_PIXELS-music_art_offset){
+                music_art_valid=music_art_receiving=false;dirty=true;return;
+            }
+            for(uint16_t i=3;i<n;i++){
+                if(data[i]<16||data[i]>231){music_art_valid=music_art_receiving=false;dirty=true;return;}
+                music_art_put(music_art,music_art_offset++,data[i]);
+            }
+            if(music_art_offset==MUSIC_ART_PIXELS){music_art_receiving=false;music_art_valid=true;dirty=true;}
+            return;
         }
         if(kind==P_APP_VIEW&&tool_kind>=TK_STORE&&n==66&&data[0]==5&&data[1]<6){
             for(uint8_t j=2;j<66;j++)if(data[j]>7)return;
@@ -1464,7 +1496,7 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
             memcpy(app_view,data+3,w*8);app_mode=mode;app_valid=true;dirty=true;return;
         }
         if(kind==P_TOOL_BEGIN&&n==4&&(data[0]==tool_kind||(tool_kind==TK_BLUETOOTH&&data[0]==TK_GAME))){
-            tool_page=(uint16_t)(data[1]|((uint16_t)data[2]<<8));tool_more=data[3]!=0;tool_count=tool_selection=0;dirty=true;return;
+            tool_page=(uint16_t)(data[1]|((uint16_t)data[2]<<8));tool_more=data[3]!=0;tool_count=0;if(tool_pending!=TA_APP_REFRESH)tool_selection=0;dirty=true;return;
         }
         if(kind==P_TOOL_ROW&&n>=9&&tool_count<6){
             uint16_t at=8;while(at<n&&data[at]!='\n')at++;
@@ -1599,6 +1631,7 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
             else if(tool_pending==TA_APP_INSTALL)app_installed=1;
             else if(tool_pending==TA_APP_REMOVE||tool_pending==TA_APP_REMOVE_DATA)app_installed=0;
             else if(tool_pending==TA_APP_UPDATE_ALL)note(tool_text);
+            if(tool_pending==TA_APP_REFRESH&&tool_selection>=tool_count)tool_selection=tool_count?tool_count-1:0;
             tool_pending=0;
         }
         if(job==JOB_PREF) {draft=prefs;note(prefs.model==0?"Saved. Camera disabled.":"Settings saved");}
@@ -2017,6 +2050,7 @@ static void press(kb_lkey_t key) {
                 if(app_mode==4&&app_nested){tool_act(TA_NATIVE_BACK,NULL,0,JOB_TOOL);return;}
                 if(tool_kind==TK_BLUETOOTH)screen=menu_leaf_back();else get_tools(app_origin,0);return;
             }
+            if(music_active&&key==kb_Key2nd){tool_act(TA_APP_REFRESH,NULL,0,JOB_TOOL);return;}
             if(app_entry){if(key==kb_KeyEnter){open_edit();tool_edit=TE_APP;}return;}
             if(key==kb_KeyUp&&tool_selection)tool_selection--;
             else if(key==kb_KeyDown&&tool_selection+1<tool_count)tool_selection++;
@@ -2346,6 +2380,9 @@ int main(void) {
         if(key!=previous) {if(key) press(key);previous=key;repeat=clock();repeating=false;}
         else if(key&&(key==kb_KeyUp||key==kb_KeyDown||key==kb_KeyLeft||key==kb_KeyRight||(key==kb_KeyDel&&screen!=SCREEN_THEME))
                 &&elapsed(repeat,repeating?80:350)) {press(key);repeat=clock();repeating=true;}
+        if(!key&&!previous&&screen==SCREEN_TOOLS&&tool_kind==TK_GAME&&music_active&&music_poll&&job==JOB_NONE&&elapsed(music_last_poll,5000)){
+            music_last_poll=clock();tool_act(TA_APP_REFRESH,NULL,0,JOB_TOOL);
+        }
         if(look.animation&&screen==SCREEN_CHAT&&job==JOB_CHAT&&count&&!messages[count-1].len&&elapsed(last_draw,400)){anim_frame=(anim_frame+1)%3;dirty=true;}
         if(dirty && !(screen==SCREEN_LIVE&&(job==JOB_LIVE||job==JOB_CAPTURE)&&preview_started&&preview_received<=preview_expected)
             &&elapsed(last_draw,screen==SCREEN_LIVE?30:45)) draw();

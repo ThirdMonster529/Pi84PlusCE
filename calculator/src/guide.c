@@ -37,6 +37,7 @@ static const topic_t topics[]={
     {"Smart Home","Create a Home Assistant long-lived access token. Open Local dashboard > Official apps > Smart Home; enter HTTPS origin, token and up to 20 light/switch entity IDs. Refresh devices; choose on/off and type allowed entity. Confirm before sending. Credentials stay on Pi."},
     {"Bluetooth setup","Pair on phone using bluetoothctl over SSH. Settings > Wi-Fi & Internet > Bluetooth > Paired phones, select a name. Enable Show Notifications and Sync Contacts on iPhone. If Bluetooth dependencies are missing, follow the website setup guide. Phone calls, keyboards, photos and Android testing are not yet supported."},
     {"App troubleshooting","Check Pi is connected and both versions match. Apps opens locally; App Store and network apps need Internet. For phone errors confirm paired phone and permissions, then retry only reads. Never retry an uncertain send before checking your phone. For mail use dashboard to update setup. Keep app data during reinstall unless intentionally deleting."},
+    {"Music Remote","Select your paired phone in Bluetooth settings and play music on it. Apps > Music Remote: Play/Pause, Previous, Next and Refresh. 2nd refreshes. Connect media attempts AVRCP control only; phone support varies. Get cover art optionally looks up album and artist online after approval. No Spotify credentials or Premium needed by Pi84."},
 
 };
 uint8_t guide_count(void){return (uint8_t)(sizeof topics/sizeof topics[0]);}
@@ -46,7 +47,7 @@ static const char *const categories[]={"Getting started","AI Assistant","Officia
 static const uint8_t category_topics[][9]={
     {0,1,3,6,255},
     {2,4,5,11,12,13,16,17,255},
-    {26,27,28,29,30,31,255},
+    {26,27,28,29,30,31,34,255},
     {1,15,32,255},
     {22,23,24,255},
     {7,8,9,10,14,18,19,24,255},

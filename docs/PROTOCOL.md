@@ -284,3 +284,20 @@ Feature bit 7 is advertised after a v0.5.0-or-newer running slot report. Older p
 
 Graph request 33 and graph response 164 remain reserved; the app and handler are removed. Web-search tool-list/action kind 9 is no longer supported. Saved conversation search remains unchanged.
 Terminal request 34 retains actions 0 (open), 1 (legacy line), 2 (poll), 3 (close), and 4 (interrupt); action 5 is a checked line with one expected-flags byte followed by the ASCII line (maximum 240 bytes, newline added by the backend). The service drains bounded nonblocking PTY output and compares current flags to the expectation before writing checked input. A mode mismatch refuses the line. For a calculator reporting v0.5.1 or later the response is 167 (TERMINAL_STATE), one alive byte, one flags byte, then bounded text. Flags: bit 0 READY, bit 1 SECRET, bit 2 authenticated interactive mode (AUTH). Legacy clients receive 165 (TERMINAL_TEXT), alive byte then text. New clients fall back to conservative manual masking when receiving a legacy reply. Password detection is best effort for arbitrary remote applications. No changes to OTA wire format, signing or release trust.
+
+### 0.7.2 Music Remote extension
+
+The native official Music Remote uses the existing TOOL_ACTION/TOOL_LIST
+exchange and APP_VIEW mode 4 native screen. On calculators reporting 0x702
+or later only, APP_VIEW payload [6, poll_enabled, artwork_state] follows the
+text/rows on the now-playing page. artwork_state 0 clears, 1 starts a new
+64x64 image, 2 retains the previously completed image on a metadata poll.
+APP_VIEW mode 7 contains [7, offset:u16 little endian, bytes...] in order,
+at most 768 image bytes per frame; pixels use the existing 216-color cube
+(indices 16..231). The receiver displays only a complete 4096-byte image;
+invalid offsets, out-of-range indices and overflowing chunks are rejected.
+The calculator stores accepted pixels in a 3072-byte packed 64-color buffer
+and expands a scanline at draw time to stay within its static RAM budget.
+TOOL_ACTION 19 (no extra payload) refreshes only a running native Music
+Remote page; it cannot execute a media command or request artwork. The older
+native app protocol receives only text and rows, never the new frame modes.

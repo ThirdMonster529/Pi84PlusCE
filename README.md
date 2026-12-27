@@ -1,6 +1,6 @@
 # Pi84 — AI assistant and community apps for TI-84 Plus CE
 
-Pi84 0.7.1 is the native apps and navigation release candidate. See [What's new and installation](docs/V071.md), [developer documentation](appstore/README.md), and [official signed releases](https://github.com/ThirdMonster529/Pi84PlusCE/releases). Review and test the candidate before publishing; signed v0.7.0 remains the stable release until owner approval.
+Pi84 0.7.2 is the Music Remote release candidate. See [What's new and installation](docs/V072.md), [native apps and navigation (0.7.1)](docs/V071.md), [developer documentation](appstore/README.md), and [official signed releases](https://github.com/ThirdMonster529/Pi84PlusCE/releases). Review and test the candidate before publishing; signed v0.7.0 remains the stable release until owner approval.
 
 **Independent forks and unofficial servers:** Pi84 is open source and you are welcome to customize your own installation. The official maintainer does not control, endorse, or distribute independently modified builds, forks, unofficial app catalogs, or third-party servers. Those operators and users are responsible for their changes, to the extent permitted by applicable law. Check the official repository and verify signed releases. The firmware, community app and local developer trust paths are separate.
 

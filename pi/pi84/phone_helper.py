@@ -9,7 +9,7 @@ def main():
         link=Bluez();op=req["operation"]
         rows=link.devices()
         if op=="devices":
-            result=[{"address":d[1],"name":safe_text(d[2],40)} for d in rows if any(str(u).startswith(("00001132","0000112f")) for u in d[5])][:20]
+            result=[{"address":d[1],"name":safe_text(d[2],40)} for d in rows if (any(str(u).lower().startswith(("00001132","0000112f")) for u in d[5]) or { "0000110a", "0000110c" } <= {str(u).lower()[:8] for u in d[5]})][:20]
         else:
             addr=req["phone"]
             if not MAC.fullmatch(addr):raise ValueError()

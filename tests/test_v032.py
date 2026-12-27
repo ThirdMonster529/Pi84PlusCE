@@ -32,7 +32,7 @@ class GuideTests(unittest.TestCase):
     def tearDownClass(cls):cls.temp.cleanup()
     def test_all_topics_have_readable_bounded_documents(self):
         width=self.Width(lambda c:8) # conservative fixed-width glyphs
-        self.assertEqual(self.lib.guide_count(),34)
+        self.assertEqual(self.lib.guide_count(),35)
         titles=set()
         for i in range(self.lib.guide_count()):
             title=self.lib.guide_title(i).decode()
@@ -43,6 +43,7 @@ class GuideTests(unittest.TestCase):
             self.assertGreater(lines,0)
             self.assertEqual(self.lib.document_max_scroll(body,width),max(0,lines-12))
             self.assertLessEqual(len(title)*8,248)
+        self.assertIn("Music Remote",titles)
         self.assertEqual(self.lib.guide_body(255),self.lib.guide_body(0))
     def test_scroll_long_notes_no_negative_or_overrun(self):
         width=self.Width(lambda c:8)

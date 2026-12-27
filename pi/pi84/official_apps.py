@@ -6,7 +6,7 @@ import sys
 import time
 import tempfile
 from pathlib import Path
-from . import sdk2, app_broker, app_setup, mail_client
+from . import sdk2, app_broker, app_setup, mail_client, music_remote
 from .phone_format import number, bmessage
 
 ICONS={
@@ -15,6 +15,7 @@ ICONS={
  "contacts":["04444440","46666664","46644664","46644664","46666664","46444464","46666664","04444440"],
  "email":["03333330","36666663","33666633","36366363","36633663","36666663","03333330","00000000"],
  "chess":["00066000","00666600","06666000","06660000","00666000","00066000","06666660","66666666"],
+ "music":["00033000","00033330","00033030","00033000","00333000","03333000","03330000","00000000"],
  "home":["00055000","00555500","05555550","55555555","05666650","05633650","05633650","05555550"],
 }
 ITEMS=tuple({"id":"official-"+id,"name":name,"version":1,"description":desc,"author":"Pi84","sdk":2,
@@ -26,7 +27,8 @@ ITEMS=tuple({"id":"official-"+id,"name":name,"version":1,"description":desc,"aut
                 ("contacts","Contacts","Browse your paired phone's contacts.",["paired-phone"]),
                 ("email","Email","Read, compose and reply using configured mail.",["owner-email"]),
                 ("chess","Online Chess","View and play ongoing Lichess games.",["owner-lichess"]),
-                ("home","Smart Home","View and control configured Home Assistant switches.",["owner-home"])))
+                ("home","Smart Home","View and control configured Home Assistant switches.",["owner-home"]),
+                ("music","Music Remote","Control paired phone music; optional online album art.",["paired-phone-media","optional-artwork"])))
 
 def plain(x):
     return str(x).encode("ascii","replace").decode().replace("\r"," ").replace("\x00","")[:3000]
@@ -248,3 +250,118 @@ class Official:
             self.pending=self.confirm=self.result=self.list_kind=self.detail_row=None
             self.offset=0;self.list_rows=[];self.compose={};return True
         return False
+
+
+class MusicRemote(Official):
+    """Trusted native handler; installs via Verified apps, not a downloaded SDK."""
+    def __init__(self,row,root,repo,supports_art=False):
+        super().__init__(row,root,repo)
+        self.supports_art=supports_art
+        self.track={}
+        self.warning=""
+        self.art=None
+        self.art_key=None
+        self.art_sent=None
+        self.refresh()
+
+    @property
+    def now_playing(self):
+        return self.result is None and self.confirm is None
+
+    @property
+    def can_poll(self):
+        return self.now_playing and bool(self.track) and not self.warning
+
+    def _operation(self,action):
+        address=configured(self.root,"phone").get("address")
+        if not isinstance(address,str) or not music_remote.MAC.fullmatch(address):
+            raise AppError("Select a paired phone in Bluetooth settings.")
+        return music_remote.operate(address,action)
+
+    def refresh(self):
+        try:
+            track=self._operation("refresh")
+            previous=self.art_key
+            self.track=track
+            if previous!=(track.get("artist"),track.get("album")):
+                self.art=self.art_key=None
+            self.warning=""
+        except (AppError,music_remote.MusicError) as exc:
+            self.track={}
+            self.art=self.art_key=None
+            self.warning=str(exc)
+
+    @staticmethod
+    def _clock(value):
+        if value is None:return "--:--"
+        sec=value//1000
+        return "%d:%02d"%(sec//60,sec%60)
+
+    def view(self):
+        if self.confirm:
+            return ("Artwork lookup","Send album and artist to MusicBrainz / Cover Art Archive? Artwork may differ from the playing edition.",["Allow lookup","Cancel"],False)
+        if self.result is not None:
+            return ("Music Remote help",self.result[self.offset:self.offset+220],
+                    ["Back"]+(["Next page"] if self.offset+220<len(self.result) else [])+
+                    (["Previous page"] if self.offset else []),False)
+        if not self.track:
+            return (self.name,self.warning or "Start music on your paired phone.",
+                    ["Refresh","Connect media","Help & Setup"],False)
+        t=self.track
+        body=(t.get("title") or "No track title")+"\n"+(t.get("artist") or "Unknown artist")
+        if t.get("album"):body+="\n"+t["album"]
+        body+="\n"+self._clock(t.get("position"))+" / "+self._clock(t.get("duration"))+" | "+t["status"]
+        if self.warning:body=self.warning+"\n"+body
+        options=["Pause" if t["status"]=="playing" else "Play","Previous","Next","Refresh"]
+        if t["status"]=="unknown":options.insert(1,"Pause")
+        elif self.supports_art and t.get("artist") and t.get("album"):
+            options.append("Get cover art" if self.art is None else "Reload cover art")
+        options.append("Help & Setup")
+        return (self.name,body,options,False)
+
+    def select(self,i):
+        options=self.view()[2]
+        if not 0<=i<len(options):raise ValueError("Invalid choice")
+        choice=options[i]
+        if self.confirm:
+            self.confirm=None
+            if choice=="Cancel":return
+            try:
+                # Refresh before lookup; do not show artwork for an old track.
+                self.refresh()
+                if not self.track:return
+                key=(self.track.get("artist"),self.track.get("album"))
+                picture=music_remote.artwork(self.track)
+                self.refresh()
+                if key==(self.track.get("artist"),self.track.get("album")):
+                    self.art=picture;self.art_key=key
+                else:self.warning="Track changed; request artwork again."
+            except music_remote.MusicError as exc:self.warning=str(exc)
+            return
+        if self.result is not None:
+            if choice=="Back":self.result=None;self.offset=0
+            else:self.offset+=220 if choice=="Next page" else -220
+            return
+        if choice=="Help & Setup":
+            self.result=app_setup.GUIDES["music"][1];self.offset=0;return
+        if choice.endswith("cover art"):
+            self.confirm=True;return
+        if choice=="Refresh":self.refresh();return
+        try:
+            if choice=="Connect media":
+                self._operation("connect");self.refresh()
+            else:
+                self._operation(choice.lower());self.refresh()
+        except (AppError,music_remote.MusicError) as exc:
+            self.warning=str(exc)
+            if choice=="Connect media":self.track={}
+            # No automatic retry: a command may have reached the phone.
+    def back(self):
+        if self.confirm or self.result is not None:
+            self.confirm=None;self.result=None;self.offset=0;return True
+        return False
+
+
+def open_official(row,root,repo,supports_art=False):
+    if row["id"]=="official-music":return MusicRemote(row,root,repo,supports_art)
+    return Official(row,root,repo)
