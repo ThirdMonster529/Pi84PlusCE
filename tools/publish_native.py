@@ -1,4 +1,4 @@
-"""Prepare a signed native app locally using the owner's existing release key.
+"""Prepare a signed native app locally using the owner's dedicated native app key.
 
 This tool does not upload, print, copy or transmit the private key. Only the
 signed source, manifest/signature and public verification key are written.
@@ -24,22 +24,20 @@ def publish(source, output, key, expected=""):
     if set(fields)!=n.META_KEYS-{"size","sha256"}:raise ValueError("Invalid authored manifest")
     m=n.metadata({**fields,"size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()})
     n.verify_code(m,raw)
-    public=subprocess.check_output(["openssl","pkey","-in",str(key),"-pubout"],timeout=10)
     der=subprocess.check_output(["openssl","pkey","-in",str(key),"-pubout","-outform","DER"],timeout=10)
-    if len(der)!=44 or not der.startswith(n.KEY_PREFIX):raise ValueError("Expected Ed25519 release key")
+    if len(der)!=44 or not der.startswith(n.KEY_PREFIX):raise ValueError("Expected Ed25519 native key")
+    if der[12:]!=n.pinned_raw():raise ValueError("Signing key does not match the pinned native key")
     fingerprint=hashlib.sha256(der).hexdigest()
-    if expected and fingerprint!=expected:raise ValueError("Wrong firmware key fingerprint")
+    if expected and fingerprint!=expected:raise ValueError("Wrong native key fingerprint")
     output.mkdir(parents=True,exist_ok=True)
     catalog=output/"catalog.json"
     rows=n.parse(catalog.read_bytes()) if catalog.exists() else []
     if type(rows) is not list or len(rows)>256:raise ValueError("Invalid existing native catalog")
     with tempfile.TemporaryDirectory() as t:
         root=Path(t)
-        (root/"ota.json").write_text(json.dumps({"repo":n.OFFICIAL_REPO}))
-        (root/"ota-public.pem").write_bytes(public)
         seen=set()
         for row in rows:
-            previous=n.authenticated(row,root)
+            previous=n.authenticated(row,None)
             if previous["id"] in seen:raise ValueError("Duplicate native app")
             seen.add(previous["id"])
             old_file=output/"apps"/(previous["id"]+"-v"+str(previous["version"])+".py")
@@ -50,7 +48,7 @@ def publish(source, output, key, expected=""):
         (root/"message").write_bytes(n.DOMAIN+n.canonical(m))
         sig=subprocess.check_output(["openssl","pkeyutl","-sign","-inkey",str(key),"-rawin","-in",str(root/"message")],timeout=10)
         row={"manifest":m,"signature":base64.b64encode(sig).decode("ascii")}
-        n.authenticated(row,root)
+        n.authenticated(row,None)
     if len(rows)>=256 and m["id"] not in seen:raise ValueError("Native catalog full")
     rows=[r for r in rows if r["manifest"]["id"]!=m["id"]]+[row]
     rows.sort(key=lambda r:r["manifest"]["id"])
@@ -60,7 +58,7 @@ def publish(source, output, key, expected=""):
     dest.write_bytes(raw)
     (output/"public-key.json").write_bytes(n.canonical({"key":base64.b64encode(der[12:]).decode(),"fingerprint":fingerprint})+b"\n")
     catalog.write_bytes(n.canonical(rows)+b"\n")
-    print("Prepared",m["id"],"version",m["version"],m["size"],"bytes. Release key fingerprint:",fingerprint)
+    print("Prepared",m["id"],"version",m["version"],m["size"],"bytes. Native key fingerprint:",fingerprint)
     return True
 
 def main():

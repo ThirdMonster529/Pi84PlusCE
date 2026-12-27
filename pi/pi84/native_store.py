@@ -1,6 +1,7 @@
 """Independent official native Python package trust and private storage.
 
-Only the existing official firmware trust root is accepted; never a community/developer key or app-controlled URL.
+Only the dedicated official-native key pinned in the signed runtime is accepted;
+never firmware, community/developer keys or app-controlled URLs.
 The root Pi84 process treats downloaded Python strictly as opaque data.
 """
 import base64
@@ -12,6 +13,7 @@ import stat
 import time
 from pathlib import Path
 from . import sdk2
+from .native_public import NATIVE_PUBLIC_KEY_BASE64
 
 
 ABI = 1
@@ -62,22 +64,39 @@ def metadata(m):
     return m
 
 
-def verification_key(root):
-    # Same locally pinned key that validates official OTA releases. No trust
-    # downloaded from the catalog, and no community key or fork configuration.
-    from .community import config_file, OFFICIAL_COMMUNITY_KEY
-    root=Path(root)
-    cfg=parse(config_file(root/"ota.json",4096))
-    if cfg!={"repo":OFFICIAL_REPO}:
-        raise ValueError("Official firmware trust required for native apps")
-    key=config_file(root/"ota-public.pem",4096)
-    lines=key.strip().splitlines()
+def ed25519_raw(pem):
+    lines=pem.strip().splitlines()
     if len(lines)<3 or lines[0]!=b"-----BEGIN PUBLIC KEY-----" or lines[-1]!=b"-----END PUBLIC KEY-----":
-        raise ValueError("Invalid firmware public key")
+        raise ValueError("Invalid Ed25519 public key")
     der=base64.b64decode(b"".join(lines[1:-1]),validate=True)
-    if len(der)!=44 or not der.startswith(KEY_PREFIX) or der[12:]==base64.b64decode(OFFICIAL_COMMUNITY_KEY):
-        raise ValueError("Invalid native trust root")
-    return key
+    if len(der)!=44 or not der.startswith(KEY_PREFIX):
+        raise ValueError("Invalid Ed25519 public key")
+    return der[12:]
+
+
+def pinned_raw():
+    from .community import OFFICIAL_COMMUNITY_KEY
+    raw=base64.b64decode(NATIVE_PUBLIC_KEY_BASE64,validate=True)
+    if len(raw)!=32 or raw==base64.b64decode(OFFICIAL_COMMUNITY_KEY,validate=True):
+        raise ValueError("Dedicated official-native key not provisioned")
+    return raw
+
+
+def verification_key(root=None):
+    # Publisher may validate against the signed-source pin without device
+    # state. A deployed Pi additionally requires official OTA provenance and
+    # refuses any coincidence with the existing firmware key.
+    from .community import config_file
+    raw=pinned_raw()
+    if root is not None:
+        root=Path(root)
+        cfg=parse(config_file(root/"ota.json",4096))
+        if cfg!={"repo":OFFICIAL_REPO}:
+            raise ValueError("Official firmware trust required for native apps")
+        ota=ed25519_raw(config_file(root/"ota-public.pem",4096))
+        if raw==ota:
+            raise ValueError("Official-native key must differ from firmware key")
+    return b"-----BEGIN PUBLIC KEY-----\n"+base64.b64encode(KEY_PREFIX+raw)+b"\n-----END PUBLIC KEY-----\n"
 
 
 def authenticated(row, root):
