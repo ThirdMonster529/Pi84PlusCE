@@ -43,7 +43,7 @@ function render(){
 }
 const NATIVE_BASE="https://raw.githubusercontent.com/ThirdMonster529/Pi84PlusCE/native-store/";
 async function nativeCatalog(){
- const [a,b]=await Promise.all([fetch(NATIVE_BASE+"catalog.json",{cache:"no-store"}),fetch(NATIVE_BASE+"public-key.json",{cache:"no-store"})]);
+ const [a,b]=await Promise.all([fetch(NATIVE_BASE+"catalog.json",{cache:"no-store"}),fetch("./native-key.json",{cache:"no-store"})]);
  if(!a.ok||!b.ok)return [];
  const rows=await a.json(),pub=await b.json(),un64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
  if(!Array.isArray(rows)||rows.length>256)return [];
@@ -93,7 +93,7 @@ async function show(row,autoDownload=false){
  selected=row;const p=row.package;$("detailTitle").textContent=p.name;$("detailInfo").textContent=p.description+" · By "+p.author+" · Version "+p.version+(row.native?" · Native package · "+p.size+" bytes":row.official?" · Native firmware app":" · SDK "+p.sdk)+" · Permissions: "+(p.permissions?.join(", ")||"none");
  $("review").value="";$("reviews").replaceChildren();$("sendReview").disabled=!live||row.official;$("downloadSig").hidden=!row.signature||!!row.native;$("openSource").hidden=!!row.official;$("download").textContent=row.native?"Installation guide":row.official?"Get official firmware":"Download package";status("detailStatus","");
  if(!$("details").open)$("details").showModal();
- if(row.native){$("reviews").append(el("p","Install directly from Verified apps on Pi84 0.7.2 or later. Your Pi verifies the app signature against its locally pinned firmware key. No firmware download is required for new app versions.","muted"));return}
+ if(row.native){$("reviews").append(el("p","Install directly from Verified apps on Pi84 0.7.2 or later. Your Pi verifies the app signature against its pinned official native-app key. No firmware download is required for new app versions.","muted"));return}
  if(row.official){$("reviews").append(el("p","Preview: included with Pi84 "+(row.native?"0.7.2":"0.7.1")+" firmware. Install from Verified apps on the calculator after release approval. No separate package or review endpoint.","muted"));return}
  if(live){try{const r=await api(route(row,"apps/"+p.id+"/reviews"));if(selected!==row)return;for(const review of r)$("reviews").append(el("div","★".repeat(review.stars)+" "+review.body,"review-item"));if(!r.length)$("reviews").append(el("p","No reviews yet.","muted"))}catch{$("reviews").append(el("p","Reviews unavailable.","muted"))}}
  else $("reviews").append(el("p","Reviews require a live catalog.","muted"));

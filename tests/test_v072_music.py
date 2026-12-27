@@ -127,6 +127,9 @@ class StoreTests(unittest.TestCase):
         cls.key=Path(cls.keys.name)/"test.pem"
         subprocess.run(["openssl","genpkey","-algorithm","Ed25519","-out",str(cls.key)],check=True)
         cls.pub=subprocess.check_output(["openssl","pkey","-in",str(cls.key),"-pubout"])
+        cls.ota_key=Path(cls.keys.name)/"test-ota.pem"
+        subprocess.run(["openssl","genpkey","-algorithm","Ed25519","-out",str(cls.ota_key)],check=True)
+        cls.ota_pub=subprocess.check_output(["openssl","pkey","-in",str(cls.ota_key),"-pubout"])
         cls.fields=json.loads((SOURCE/"manifest.json").read_text())
 
     @classmethod
@@ -144,7 +147,9 @@ class StoreTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name)
         (self.root/"ota.json").write_text(json.dumps({"repo":n.OFFICIAL_REPO}))
-        (self.root/"ota-public.pem").write_bytes(self.pub)
+        (self.root/"ota-public.pem").write_bytes(self.ota_pub)
+        pin=patch.object(n,"NATIVE_PUBLIC_KEY_BASE64",base64.b64encode(n.ed25519_raw(self.pub)).decode("ascii"))
+        pin.start();self.addCleanup(pin.stop)
         (self.root/"community-catalog.json").write_text(json.dumps({"url":c.DEFAULT_CATALOG}))
         app_setup.save(self.root,"phone",{"address":PHONE})
         self.v=Virtual(self.root,0x702);self.store=c.store_for(self.v)
@@ -249,10 +254,53 @@ class StoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):g._broker("media.artwork","select")
             with self.assertRaises(ValueError):g._broker("shell","select")
 
+    def test_native_key_separation(self):
+        with patch.object(n,"NATIVE_PUBLIC_KEY_BASE64",""):
+            with self.assertRaises(ValueError):n.authenticated(self.row,self.root)
+        with patch.object(n,"NATIVE_PUBLIC_KEY_BASE64",c.OFFICIAL_COMMUNITY_KEY):
+            with self.assertRaises(ValueError):n.authenticated(self.row,self.root)
+        with patch.object(n,"NATIVE_PUBLIC_KEY_BASE64",base64.b64encode(n.ed25519_raw(self.ota_pub)).decode()):
+            with self.assertRaises(ValueError):n.authenticated(self.row,self.root)
+        (self.root/"ota-public.pem").write_bytes(self.pub)
+        with self.assertRaises(ValueError):n.authenticated(self.row,self.root)
+        (self.root/"ota-public.pem").write_bytes(self.ota_pub)
+        path=self.root/"ota-message"
+        path.write_bytes(n.DOMAIN+n.canonical(self.row["manifest"]))
+        sig=subprocess.check_output(["openssl","pkeyutl","-sign","-inkey",str(self.ota_key),"-rawin","-in",str(path)])
+        with self.assertRaises(ValueError):n.authenticated({**self.row,"signature":base64.b64encode(sig).decode()},self.root)
+
+    def test_automatic_multi_app_catalog(self):
+        sys.path.insert(0,str(Path(__file__).parents[1]/"tools"))
+        from native_catalog import publish_all, read_sources, validate_distribution
+        source=self.root/"sources";source.mkdir()
+        shutil.copytree(SOURCE,source/"music")
+        second=source/"demo";shutil.copytree(SOURCE,second)
+        manifest=second/"manifest.json"
+        fields=json.loads(manifest.read_text());fields["id"]="official-native-demo"
+        fields["name"]="Demo";manifest.write_text(json.dumps(fields))
+        output=self.root/"distribution";output.mkdir()
+        with patch("native_catalog.check_pin",return_value=True):
+            self.assertEqual(publish_all(source,output,self.key),2)
+            self.assertEqual(publish_all(source,output,self.key),0)
+            fields["version"]=2;manifest.write_text(json.dumps(fields))
+            self.assertEqual(publish_all(source,output,self.key),1)
+            rows=json.loads((output/"catalog.json").read_text())
+            self.assertEqual({n.authenticated(r,self.root)["id"]:r["manifest"]["version"] for r in rows},
+                             {"official-native-demo":2,ID:1})
+            self.assertTrue((output/"apps/official-native-demo-v1.py").exists())
+            self.assertTrue((output/"apps/official-native-demo-v2.py").exists())
+            fields["version"]=1;manifest.write_text(json.dumps(fields))
+            with self.assertRaises(ValueError):publish_all(source,output,self.key)
+            fields["id"]=ID;manifest.write_text(json.dumps(fields))
+            with self.assertRaises(ValueError):read_sources(source)
+        (output/"unexpected").symlink_to(self.root/"ota-public.pem")
+        with self.assertRaises(ValueError):validate_distribution(output)
+
     def test_publisher_and_sandbox_configuration(self):
         sys.path.insert(0,str(Path(__file__).parents[1]/"tools"))
         from publish_native import publish
         dest=self.root/"dist"
+        with self.assertRaises(ValueError):publish(SOURCE,dest,self.ota_key)
         self.assertTrue(publish(SOURCE,dest,self.key))
         self.assertFalse(publish(SOURCE,dest,self.key))
         rows=json.loads((dest/"catalog.json").read_text())

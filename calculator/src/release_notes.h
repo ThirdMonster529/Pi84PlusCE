@@ -3,5 +3,5 @@
 #define PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_DATE "2026-12-26"
 #define PI84_PREVIOUS_VERSION "0.7.1"
-#define PI84_RELEASE_CHANGES "- New independently downloadable verified native Python apps. Music Remote is the first separate app: pair a phone for playback controls, track metadata and optional album art.\n\n- Native app packages use the existing official firmware signing trust with a distinct signature format and isolated runtime. New native app versions install without firmware updates.\n\n- Community SDK restrictions remain unchanged. Music Remote requires separate signed publication and real Pi Zero W Bluetooth and sandbox validation."
+#define PI84_RELEASE_CHANGES "- New independently downloadable verified native Python apps. Music Remote is the first separate app: pair a phone for playback controls, track metadata and optional album art.\n\n- Native apps have a dedicated signing key, separate from firmware and community apps. New native app versions install without firmware updates.\n\n- Community SDK restrictions remain unchanged. Music Remote requires separate signed publication and real Pi Zero W Bluetooth and sandbox validation."
 #endif
