@@ -1,3 +1,9 @@
+## 0.7.2 — Music Remote (candidate)
+
+- Optional verified native Music Remote: selected paired phone AVRCP controls, playback metadata, position and automatic refresh; no Spotify API or account on Pi84.
+- Explicit, bounded online album-art lookup with a 64x64 preview; no permanent cache.
+- Signed firmware native handler, not a community SDK or independently downloadable executable. Physical Bluetooth/audio-route validation still required.
+
 ## 0.7.1 — Native apps and navigation (candidate)
 
 - Dedicated Home Apps launcher and App Store, app-specific icons and menu breadcrumbs.

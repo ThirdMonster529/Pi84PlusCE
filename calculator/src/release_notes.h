@@ -2,6 +2,6 @@
 #ifndef PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_NOTES_H
 #define PI84_RELEASE_DATE "2026-12-26"
-#define PI84_PREVIOUS_VERSION "0.7.0"
-#define PI84_RELEASE_CHANGES "- Home: separate Apps and App Store, Help, icons and breadcrumb paths. Settings has Storage and Device info directly.\n\n- Native Messages and Contacts show actionable errors, selectable phone and entries, confirm sends. Email account setup lives in the private HTTPS dashboard; read, compose and reply.\n\n- Offline categorized help; improved dashboard with app setup, storage and documentation. Official Wikipedia removed; existing community SDK remains compatible.\n\n- App launcher is local, and package signatures, owner approvals, private app storage and signed OTA verification are unchanged."
+#define PI84_PREVIOUS_VERSION "0.7.1"
+#define PI84_RELEASE_CHANGES "- New optional verified Music Remote: control supported paired phone media players, see track metadata and playback progress, and refresh automatically.\n\n- Optional album artwork via MusicBrainz and Cover Art Archive after approval. No Spotify login, Premium requirement, background audio stream or generic Bluetooth access for community apps.\n\n- Music Remote is a signed native firmware handler; community app storage and SDK restrictions remain unchanged. Bluetooth media compatibility requires hardware testing."
 #endif

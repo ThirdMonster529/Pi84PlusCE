@@ -1,10 +1,8 @@
-# Pi84 0.7.1 — Native Apps and Navigation
+# Pi84 0.7.2 — Music Remote
 
-- Eight Home tiles with icons; installed Apps open without reaching the App Store.
-- Categorized offline Help, direct Storage and Device info under Settings and contextual breadcrumb paths.
-- Native Messages, Contacts and Email with selectable entries, confirmations and app-specific errors.
-- Owner-only HTTPS dashboard setup for email, Home Assistant and Lichess; storage and Help panels.
-- Retire the official Wikipedia listing; keep the restricted SDK2 Wikipedia broker for existing community apps.
-- Existing signed OTA, rollback, app signing, storage allocation and developer isolation remain unchanged.
+- Optional verified Bluetooth media remote, with metadata, playback controls and automatic refresh.
+- Explicit online album artwork lookup and 64x64 calculator preview. No Spotify account or Premium required by Pi84.
+- Existing community SDK, owner review and signed OTA trust unchanged.
+- Hardware validation and owner approval required; see docs/V072.md.
 
-Candidate: test on physical calculator and Pi before publishing. See docs/V071.md. No automatic retry of uncertain communications.
+Includes all changes in the 0.7.1 native-app candidate; see docs/V071.md.

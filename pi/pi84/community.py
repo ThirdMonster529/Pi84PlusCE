@@ -400,7 +400,7 @@ def store_for(session):
     return session.community
 
 STORE, MY_APPS, STORAGE, POPULAR, RATED, NEWEST, STORAGE_SUMMARY, BLUETOOTH, VERIFIED, UPDATES = 9,10,11,14,15,16,17,18,19,20
-DETAIL, INSTALL, RUN, REMOVE, MOVE, SELECT, INPUT, REMOVE_DATA, UPDATE_ALL, NATIVE_BACK = 9,10,11,12,13,14,15,16,17,18
+DETAIL, INSTALL, RUN, REMOVE, MOVE, SELECT, INPUT, REMOVE_DATA, UPDATE_ALL, NATIVE_BACK, NATIVE_REFRESH = 9,10,11,12,13,14,15,16,17,18,19
 
 def progress_for(session,frame,cancel):
     # Older calculators ignore these frames; avoid extra traffic to them.
@@ -419,6 +419,9 @@ def modern(session):
 
 def native_wire(session):
     return bool(getattr(session,"reported_slot",None) and session.reported_slot[1]>=0x701)
+
+def music_wire(session):
+    return bool(getattr(session,"reported_slot",None) and session.reported_slot[1]>=0x702)
 
 def size_of(item):
     return item.get("size",0) if item.get("sdk")==2 else len(encode(item))
@@ -442,7 +445,7 @@ def storage_summary(store):
     other=used-apps-data
     return (disk.total,other,apps,data,disk.free)
 
-def render_screen(session,frame,cancel):
+def render_screen(session,frame,cancel,*,poll=False):
     title,body,buttons,entry=session.app_game.view()
     if native_wire(session) and isinstance(session.app_game,official_apps.Official):
         g=session.app_game
@@ -453,8 +456,21 @@ def render_screen(session,frame,cancel):
     session.emit(p.TOOL_BEGIN,frame.request,struct.pack("<BHB",13,0,0),cancel)
     for i,label in enumerate(buttons):
         session.emit(p.TOOL_ROW,frame.request,struct.pack("<II",i,0)+str(label).encode("ascii","replace")[:40],cancel)
-    text=(title+"\n"+body).encode("ascii","replace")[:480]
+    text=(body if music_wire(session) and isinstance(session.app_game,official_apps.MusicRemote) and session.app_game.now_playing else title+"\n"+body).encode("ascii","replace")[:480]
     session.emit(p.TOOL_TEXT,frame.request,text,cancel)
+    g=session.app_game
+    if music_wire(session) and isinstance(g,official_apps.MusicRemote) and g.now_playing:
+        art=g.art
+        if not isinstance(art,bytes) or len(art)!=4096 or any(v<16 or v>231 for v in art):art=None
+        # 0 clears stale art, 1 starts a complete 64x64 image, 2 retains the
+        # previously completed image on an unchanged metadata-only poll.
+        mode=0 if art is None else 2 if poll and art==g.art_sent else 1
+        session.emit(p.APP_VIEW,frame.request,bytes((6,int(g.can_poll),mode)),cancel)
+        if mode==1:
+            for offset in range(0,len(art),768):
+                if cancel.is_set():return
+                session.emit(p.APP_VIEW,frame.request,bytes((7,))+struct.pack("<H",offset)+art[offset:offset+768],cancel)
+        if not cancel.is_set():g.art_sent=art
 
 def panel(session,frame,cancel,kind,page):
     progress,enabled=progress_for(session,frame,cancel)
@@ -503,6 +519,12 @@ def panel(session,frame,cancel,kind,page):
 def action(session,frame,cancel,kind,data):
     store=store_for(session);req=frame.request
     progress,enabled=progress_for(session,frame,cancel);started=time.monotonic()
+    if kind==NATIVE_REFRESH:
+        game=getattr(session,"app_game",None)
+        if data or not music_wire(session) or not isinstance(game,official_apps.MusicRemote) or not game.now_playing:
+            raise ValueError("No music player running")
+        game.refresh()
+        render_screen(session,frame,cancel,poll=True);return
     if kind in (SELECT,INPUT,NATIVE_BACK):
         game=getattr(session,"app_game",None)
         if not modern(session) or not isinstance(game,(sdk2.Screen,official_apps.Official)):raise ValueError("No app running")
@@ -585,7 +607,7 @@ def action(session,frame,cancel,kind,data):
             row=installed.get(item["id"])
             if row is None:raise ValueError("Install the app first")
             if advanced:
-                if row.get("source")=="official":game=official_apps.Official(row,store.folder_parent,store.v2)
+                if row.get("source")=="official":game=official_apps.open_official(row,store.folder_parent,store.v2,music_wire(session))
                 else:game=sdk2.Screen(store.v2.load(row),store.v2,row["data_id"],app_broker.query)
                 session.app_game=game;render_screen(session,frame,cancel);return
             session.app_game=Game(row);game=session.app_game
