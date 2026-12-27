@@ -10,6 +10,7 @@ on:
       - 'pi/pi84/native_public.py'
       - 'appstore/public/native-key.json'
       - 'tools/native_catalog.py'
+      - 'tools/native_key_secret.py'
       - 'tools/publish_native.py'
       - '.github/workflows/native-app.yml'
   workflow_dispatch:
@@ -78,7 +79,7 @@ jobs:
           umask 077
           key="$(mktemp "$RUNNER_TEMP/pi84-native-key-XXXXXX")"
           trap 'rm -f "$key"' EXIT
-          printf '%s\n' "$NATIVE_APP_KEY" > "$key"
+          python3 -I tools/native_key_secret.py "$key"
           unset NATIVE_APP_KEY
           # Compiles but never executes app code. Validates every existing
           # catalog signature and checks the key against the baked-in public pin.

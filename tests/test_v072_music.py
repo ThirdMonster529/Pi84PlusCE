@@ -269,6 +269,20 @@ class StoreTests(unittest.TestCase):
         sig=subprocess.check_output(["openssl","pkeyutl","-sign","-inkey",str(self.ota_key),"-rawin","-in",str(path)])
         with self.assertRaises(ValueError):n.authenticated({**self.row,"signature":base64.b64encode(sig).decode()},self.root)
 
+    def test_secret_normalization(self):
+        sys.path.insert(0,str(Path(__file__).parents[1]/"tools"))
+        from native_key_secret import normalized_pem,PREFIX
+        pem=self.key.read_text()
+        body="".join(pem.splitlines()[1:-1])
+        for secret in (pem,pem.replace("\n","\r\n"),pem.replace("\n",""),pem.replace("\n","\\n"),PREFIX+body):
+            self.assertEqual(normalized_pem(secret),pem.encode())
+        for secret in ("",self.pub.decode(),PREFIX+"not valid",PREFIX+base64.b64encode(bytes(48)).decode()):
+            with self.assertRaises(ValueError):normalized_pem(secret)
+        # Canonicalization retains the exact public key, not a replacement.
+        temp=self.root/"temp-key.pem";temp.write_bytes(normalized_pem(PREFIX+body))
+        actual=subprocess.check_output(["openssl","pkey","-in",str(temp),"-pubout"])
+        self.assertEqual(actual,self.pub)
+
     def test_automatic_multi_app_catalog(self):
         sys.path.insert(0,str(Path(__file__).parents[1]/"tools"))
         from native_catalog import publish_all, read_sources, validate_distribution
