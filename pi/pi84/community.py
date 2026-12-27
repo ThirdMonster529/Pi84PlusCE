@@ -18,7 +18,7 @@ import subprocess
 from collections import deque
 from pathlib import Path
 from .durability import replace_synced
-from . import protocol as p, sdk2, official_apps, app_broker
+from . import protocol as p, sdk2, official_apps, app_broker, native_store, native_runtime
 
 DEFAULT_CATALOG = "https://pi84-community-store.thirdmonster141.workers.dev"
 # Owner-supplied raw Ed25519 public key, pinned by the signed firmware.
@@ -187,6 +187,7 @@ class Store:
         self.refreshed=0
         self.folder_parent=Path(folder)
         self.v2=sdk2.Repository(self.folder_parent)
+        self.native=native_store.Repository(self.folder_parent)
         self.v2_remote={}
         self.official_file=self.folder_parent/"official-apps.json"
 
@@ -269,12 +270,14 @@ class Store:
             sdk2.atomic(self.official_file,json.dumps(sorted(ids)).encode())
 
     def all_installed(self):
-        return {**self.installed(),**self.v2.list(),**self.official_installed()}
+        return {**self.installed(),**self.v2.list(),**self.official_installed(),**self.native.list()}
 
     def all_catalog(self):
-        return {**self.catalog,**self.v2_remote,**{r["id"]:r for r in official_apps.ITEMS}}
+        return {**self.catalog,**self.v2_remote,**{r["id"]:r for r in official_apps.ITEMS},**self.native.catalog()}
 
     def install_v2(self,item,progress=noop,cancel=None):
+        if item.get("source")==native_store.SOURCE:
+            self.native.download(item,progress,cancel);return False
         if item.get("source")=="official":
             progress(LOCAL);self.set_official(item,True);return False
         chosen=self.v2_remote.get(item["id"])
@@ -438,8 +441,8 @@ def storage_summary(store):
                 except OSError:pass
         return total
     disk=shutil.disk_usage(store.folder_parent)
-    apps=blocks(store.folder)+blocks(store.v2.folder)
-    data=blocks(store.v2.data)
+    apps=blocks(store.folder)+blocks(store.v2.folder)+blocks(store.native.folder)
+    data=blocks(store.v2.data)+blocks(store.native.data)
     used=disk.total-disk.free
     apps=min(apps,used);data=min(data,used-apps)
     other=used-apps-data
@@ -449,17 +452,17 @@ def render_screen(session,frame,cancel,*,poll=False):
     title,body,buttons,entry=session.app_game.view()
     if native_wire(session) and isinstance(session.app_game,official_apps.Official):
         g=session.app_game
-        nested=bool(g.pending or g.confirm or g.result is not None or g.list_kind)
+        nested=g.nested if isinstance(g,native_runtime.NativeApp) else bool(g.pending or g.confirm or g.result is not None or g.list_kind)
         session.emit(p.APP_VIEW,frame.request,bytes([4,int(entry),int(nested)])+g.name.encode("ascii","replace")[:40],cancel)
     else:
         session.emit(p.APP_VIEW,frame.request,bytes([2,int(entry)]),cancel)
     session.emit(p.TOOL_BEGIN,frame.request,struct.pack("<BHB",13,0,0),cancel)
     for i,label in enumerate(buttons):
         session.emit(p.TOOL_ROW,frame.request,struct.pack("<II",i,0)+str(label).encode("ascii","replace")[:40],cancel)
-    text=(body if music_wire(session) and isinstance(session.app_game,official_apps.MusicRemote) and session.app_game.now_playing else title+"\n"+body).encode("ascii","replace")[:480]
+    text=(body if music_wire(session) and isinstance(session.app_game,native_runtime.NativeApp) and session.app_game.now_playing else title+"\n"+body).encode("ascii","replace")[:480]
     session.emit(p.TOOL_TEXT,frame.request,text,cancel)
     g=session.app_game
-    if music_wire(session) and isinstance(g,official_apps.MusicRemote) and g.now_playing:
+    if music_wire(session) and isinstance(g,native_runtime.NativeApp) and g.now_playing:
         art=g.art
         if not isinstance(art,bytes) or len(art)!=4096 or any(v<16 or v>231 for v in art):art=None
         # 0 clears stale art, 1 starts a complete 64x64 image, 2 retains the
@@ -493,9 +496,11 @@ def panel(session,frame,cancel,kind,page):
     if is_store and kind!=VERIFIED:
         store.refresh(progress,cancel,force=page==0 and kind==STORE)
         if modern(session) and page==0:store.refresh_v2(progress,cancel)
+    if is_store and music_wire(session) and page==0:store.native.refresh(progress,cancel,force=kind in (STORE,VERIFIED))
     catalog=store.all_catalog() if modern(session) else store.catalog
     rows=list(catalog.values()) if is_store else list(installed.values())
-    if kind==VERIFIED:rows=[i for i in rows if i.get("source")=="official"]
+    if not music_wire(session):rows=[i for i in rows if i.get("source")!=native_store.SOURCE]
+    if kind==VERIFIED:rows=[i for i in rows if i.get("source") in ("official",native_store.SOURCE)]
     if kind==UPDATES:rows=[i for i in rows if i["id"] in installed and installed[i["id"]]["version"]<i["version"]]
     sort={POPULAR:0,RATED:2,NEWEST:3}
     if kind in sort:rows.sort(key=lambda x:(-store.stats.get(x["id"],(0,0,0,0))[sort[kind]],x["name"]))
@@ -510,7 +515,7 @@ def panel(session,frame,cancel,kind,page):
         # Updates are reviewed in the separate store updates panel.
         if kind==MY_APPS:state=1
         status=f"{size_of(item)} B" if kind==STORAGE else f"{stats[0]} DL" if kind==POPULAR else f"{stats[2]:.1f} stars ({stats[1]})" if kind==RATED else ("Update available" if state==2 else "Installed" if state else "Free")
-        if item.get("source")=="official":status="Verified | "+status
+        if item.get("source") in ("official",native_store.SOURCE):status="Verified | "+status
         elif item.get("source")=="developer":status="Local dev | "+status
         session.emit(p.TOOL_ROW,frame.request,struct.pack("<II",i,state)+(item["name"]+"\n"+status+" | "+item["description"]).encode("ascii")[:118],cancel)
         if native_wire(session):
@@ -521,7 +526,7 @@ def action(session,frame,cancel,kind,data):
     progress,enabled=progress_for(session,frame,cancel);started=time.monotonic()
     if kind==NATIVE_REFRESH:
         game=getattr(session,"app_game",None)
-        if data or not music_wire(session) or not isinstance(game,official_apps.MusicRemote) or not game.now_playing:
+        if data or not music_wire(session) or not isinstance(game,native_runtime.NativeApp) or not game.now_playing:
             raise ValueError("No music player running")
         game.refresh()
         render_screen(session,frame,cancel,poll=True);return
@@ -577,7 +582,7 @@ def action(session,frame,cancel,kind,data):
         item=getattr(session,"app_rows",{}).get(struct.unpack("<I",data)[0])
         if item is None:raise ValueError("Refresh apps")
         advanced=item.get("sdk")==2
-        if advanced and not modern(session):raise ValueError("Update calculator first")
+        if advanced and not modern(session) or item.get("source")==native_store.SOURCE and not music_wire(session):raise ValueError("Update calculator first")
         if kind==INSTALL:
             selected=(store.all_catalog() if modern(session) else store.catalog).get(item["id"])
             if selected!=item:raise ValueError("App changed; refresh catalog")
@@ -593,7 +598,10 @@ def action(session,frame,cancel,kind,data):
         elif kind in (REMOVE,REMOVE_DATA):
             progress(REMOVE_DISK)
             if advanced:
-                if item.get("source")=="official":
+                if item.get("source")==native_store.SOURCE:
+                    row=store.native.list().get(item["id"])
+                    if row:store.native.remove(row,keep_data=kind!=REMOVE_DATA)
+                elif item.get("source")=="official":
                     store.set_official(item,False)
                     if kind==REMOVE_DATA:
                         with sdk2.storage_lock(store.folder_parent):(store.v2.data/(item["id"]+".json")).unlink(missing_ok=True)
@@ -607,7 +615,8 @@ def action(session,frame,cancel,kind,data):
             row=installed.get(item["id"])
             if row is None:raise ValueError("Install the app first")
             if advanced:
-                if row.get("source")=="official":game=official_apps.open_official(row,store.folder_parent,store.v2,music_wire(session))
+                if row.get("source")==native_store.SOURCE:game=native_runtime.NativeApp(row,store.folder_parent,store.native,store.native.load(row))
+                elif row.get("source")=="official":game=official_apps.open_official(row,store.folder_parent,store.v2,music_wire(session))
                 else:game=sdk2.Screen(store.v2.load(row),store.v2,row["data_id"],app_broker.query)
                 session.app_game=game;render_screen(session,frame,cancel);return
             session.app_game=Game(row);game=session.app_game

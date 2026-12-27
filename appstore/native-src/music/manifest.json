@@ -1,0 +1,1 @@
+{"id":"official-native-music","name":"Music Remote","version":1,"description":"Control paired phone music; optional online album art.","author":"Pi84","abi":1,"icon":["00033000","00033330","00033030","00033000","00333000","03333000","03330000","00000000"],"permissions":["paired-phone-media","optional-artwork"]}

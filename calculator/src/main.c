@@ -1453,7 +1453,7 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
     if(job==JOB_TOOL){
         if(kind==P_APP_PROGRESS&&tool_kind>=TK_STORE&&n==13&&data[0]<12){
             uint32_t done=read32(data+1),total=read32(data+5);
-            if(done<=10000000UL&&total<=10000000UL&&(!total||done<=total)){app_phase=data[0];app_done=done;app_total=total;app_rate=read32(data+9);dirty=true;}
+            if(done<=20971520UL&&total<=20971520UL&&(!total||done<=total)){app_phase=data[0];app_done=done;app_total=total;app_rate=read32(data+9);dirty=true;}
             return;
         }
         if(kind==P_APP_VIEW&&tool_kind==TK_STORAGE_SUMMARY&&n==21&&data[0]==3){
