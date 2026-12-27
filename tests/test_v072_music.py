@@ -1,6 +1,8 @@
 """Music Remote native store, scoped AVRCP, artwork safety and versioned wire."""
 import json
 import struct
+import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -81,6 +83,27 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(m._safe_art_url("http://archive.org/download/test.jpg"),"https://archive.org/download/test.jpg")
         for url in ("https://archive.org.evil.test/image.jpg","http://127.0.0.1/","file:///etc/passwd","https://archive.org:444/","https://evil.test@archive.org/"):
             with self.subTest(url=url),self.assertRaises(m.MusicError):m._safe_art_url(url)
+
+    @unittest.skipUnless(shutil.which("cc"),"host C compiler required")
+    def test_calculator_art_packing(self):
+        source = r"""
+#include <assert.h>
+#include "music_art.h"
+int main(void){
+  uint8_t packed[MUSIC_ART_PACKED];
+  for(unsigned int i=0;i<MUSIC_ART_PIXELS;i++)music_art_put(packed,i,16+i%216);
+  for(unsigned int i=0;i<MUSIC_ART_PIXELS;i++){
+    unsigned char code=music_art_color(16+i%216);
+    unsigned char r=((code>>4)*5+1)/3,g=(((code>>2)&3)*5+1)/3,b=((code&3)*5+1)/3;
+    assert(music_art_get(packed,i)==16+36*r+6*g+b);
+  }
+}
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            p=Path(temp);(p/"pack.c").write_text(source)
+            include=Path(__file__).parents[1]/"calculator/src"
+            subprocess.run(["cc","-Wall","-Wextra","-Werror","-I",str(include),str(p/"pack.c"),"-o",str(p/"pack")],check=True)
+            subprocess.run([str(p/"pack")],check=True)
 
     def test_image_dimensions_and_palette(self):
         raw=BytesIO()

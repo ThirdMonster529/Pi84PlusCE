@@ -16,6 +16,7 @@
 #include "protocol.h"
 #include "text.h"
 #include "guide.h"
+#include "music_art.h"
 #include "terminal_ui.h"
 #include "release_notes.h"
 #include "ui.h"
@@ -95,7 +96,7 @@ static bool app_nested;
 static bool music_active,music_poll,music_art_valid,music_art_receiving;
 static clock_t music_last_poll;
 static uint16_t music_art_offset;
-static struct {uint8_t width,height,data[64*64];} music_art;
+static uint8_t music_art[MUSIC_ART_PACKED];
 static uint8_t row_icons[6][64],row_icon_mask;
 static char native_title[41];
 static uint32_t storage_mib[5];
@@ -997,7 +998,11 @@ static void draw_tools(void){
         text_at("ENTER: manage apps | CLEAR: back",12,224,COLOR_MUTED);
     }else if((tool_kind==TK_GAME||tool_kind==TK_BLUETOOTH)&&(app_mode==2||app_mode==4)){
         if(music_active&&music_art_valid){
-            gfx_Sprite_NoClip((gfx_sprite_t*)&music_art,10,37);
+            uint8_t scanline[MUSIC_ART_SIDE+2]={MUSIC_ART_SIDE,1};
+            for(uint8_t y=0;y<MUSIC_ART_SIDE;y++){
+                for(uint8_t x=0;x<MUSIC_ART_SIDE;x++)scanline[x+2]=music_art_get(music_art,(uint16_t)y*MUSIC_ART_SIDE+x);
+                gfx_Sprite_NoClip((gfx_sprite_t*)scanline,10,37+y);
+            }
             wrap_at(tool_text,82,32,226,COLOR_WHITE,7);
         }else wrap_at(tool_text,10,32,300,COLOR_WHITE,7);
         if(app_entry)text_at("ENTER: type input",12,196,COLOR_FOCUS);
@@ -1463,18 +1468,18 @@ static void packet(uint8_t kind,uint16_t id,const uint8_t *data,uint16_t n) {
             music_active=true;music_poll=data[1]!=0;music_last_poll=clock();
             music_art_receiving=data[2]==1;
             if(data[2]!=2)music_art_valid=false;
-            music_art_offset=0;music_art.width=music_art.height=64;dirty=true;return;
+            music_art_offset=0;dirty=true;return;
         }
         if(kind==P_APP_VIEW&&tool_kind==TK_GAME&&app_mode==4&&n>=4&&data[0]==7){
             uint16_t offset=(uint16_t)(data[1]|((uint16_t)data[2]<<8));
-            if(!music_active||!music_art_receiving||offset!=music_art_offset||n-3>sizeof music_art.data-music_art_offset){
+            if(!music_active||!music_art_receiving||offset!=music_art_offset||n-3>MUSIC_ART_PIXELS-music_art_offset){
                 music_art_valid=music_art_receiving=false;dirty=true;return;
             }
             for(uint16_t i=3;i<n;i++){
                 if(data[i]<16||data[i]>231){music_art_valid=music_art_receiving=false;dirty=true;return;}
-                music_art.data[music_art_offset++]=data[i];
+                music_art_put(music_art,music_art_offset++,data[i]);
             }
-            if(music_art_offset==sizeof music_art.data){music_art_receiving=false;music_art_valid=true;dirty=true;}
+            if(music_art_offset==MUSIC_ART_PIXELS){music_art_receiving=false;music_art_valid=true;dirty=true;}
             return;
         }
         if(kind==P_APP_VIEW&&tool_kind>=TK_STORE&&n==66&&data[0]==5&&data[1]<6){

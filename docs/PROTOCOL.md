@@ -296,6 +296,8 @@ APP_VIEW mode 7 contains [7, offset:u16 little endian, bytes...] in order,
 at most 768 image bytes per frame; pixels use the existing 216-color cube
 (indices 16..231). The receiver displays only a complete 4096-byte image;
 invalid offsets, out-of-range indices and overflowing chunks are rejected.
+The calculator stores accepted pixels in a 3072-byte packed 64-color buffer
+and expands a scanline at draw time to stay within its static RAM budget.
 TOOL_ACTION 19 (no extra payload) refreshes only a running native Music
 Remote page; it cannot execute a media command or request artwork. The older
 native app protocol receives only text and rows, never the new frame modes.
